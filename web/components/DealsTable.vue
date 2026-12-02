@@ -4,8 +4,9 @@
 // in its dialog with the rules the server has. weft scaffold wrote it; it is
 // yours to change.
 import { computed, onMounted, ref } from 'vue'
-import { requireSession, sessionEnded, useDateFields, wireTimeText, type DataTableFilter, type EntityFieldConfig, type TableColumn } from '@weft/ui'
+import { requireSession, sessionEnded, useSession, useDateFields, wireTimeText, type DataTableFilter, type EntityFieldConfig, type TableColumn } from '@weft/ui'
 import { api, ApiError, schema, type Deal } from '../.weft-types/api.ts'
+import { choicesOf } from '../lookups.ts'
 
 // The session can end while the list is open (signed out in another tab):
 // the next page, sort or search is a 401, so the session is asked again
@@ -15,13 +16,15 @@ function listFailed(e: unknown) {
 }
 
 // The choices of each relation, the records' names from /all.
+// Each is asked only with its own permission; see lookups.ts.
+const { can } = useSession()
 const companiesOptions = ref<{ label: string; value: number }[]>([])
 const contactsOptions = ref<{ label: string; value: number }[]>([])
 onMounted(async () => {
   // Asked only once the visitor is known to read the deals.
   if (!(await requireSession({ perm: 'deals:read' }))) return
-  companiesOptions.value = (await api.companies.all()).map((r) => ({ label: r.name, value: r.id }))
-  contactsOptions.value = (await api.contacts.all()).map((r) => ({ label: r.name, value: r.id }))
+  companiesOptions.value = await choicesOf(can, 'companies:read', () => api.companies.all())
+  contactsOptions.value = await choicesOf(can, 'contacts:read', () => api.contacts.all())
 })
 
 // The dialog's date and time controls: a DatePicker, and an InputTime beside it.

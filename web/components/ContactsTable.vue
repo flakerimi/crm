@@ -4,8 +4,9 @@
 // deletes them in its dialog with the rules the server has. weft scaffold
 // wrote it; it is yours to change.
 import { computed, onMounted, ref } from 'vue'
-import { requireSession, sessionEnded, type EntityFieldConfig, type TableColumn } from '@weft/ui'
+import { requireSession, sessionEnded, useSession, type EntityFieldConfig, type TableColumn } from '@weft/ui'
 import { api, ApiError, schema, type Contact } from '../.weft-types/api.ts'
+import { choicesOf } from '../lookups.ts'
 
 // The session can end while the list is open (signed out in another tab):
 // the next page, sort or search is a 401, so the session is asked again
@@ -15,11 +16,13 @@ function listFailed(e: unknown) {
 }
 
 // The choices of each relation, the records' names from /all.
+// Each is asked only with its own permission; see lookups.ts.
+const { can } = useSession()
 const companiesOptions = ref<{ label: string; value: number }[]>([])
 onMounted(async () => {
   // Asked only once the visitor is known to read the contacts.
   if (!(await requireSession({ perm: 'contacts:read' }))) return
-  companiesOptions.value = (await api.companies.all()).map((r) => ({ label: r.name, value: r.id }))
+  companiesOptions.value = await choicesOf(can, 'companies:read', () => api.companies.all())
 })
 
 const columns: TableColumn<Contact>[] = [
