@@ -134,3 +134,39 @@ func TestPipelineStages(t *testing.T) {
 	c.Post("/api/deals", map[string]any{"title": "Bad", "stage": "lead", "amount": -1}).Want(http.StatusUnprocessableEntity)
 	c.Post("/api/deals", map[string]any{"stage": "lead"}).Want(http.StatusUnprocessableEntity)
 }
+
+// GET /api/deals/stats is the pipeline the dashboard draws: each stage's
+// deals and value in the stage order, the open value (lead, qualified and
+// proposal), what was won and how many were won this month; with no session
+// it is refused.
+func TestPipelineStats(t *testing.T) {
+	c := start(t)
+	authtest.Owner(t, c)
+	for _, d := range []map[string]any{
+		{"title": "a", "stage": "lead", "amount": 100},
+		{"title": "b", "stage": "proposal", "amount": 250.5},
+		{"title": "c", "stage": "won", "amount": 1000},
+		{"title": "d", "stage": "won", "amount": 500},
+		{"title": "e", "stage": "lost", "amount": 70},
+	} {
+		c.Post("/api/deals", d).Want(http.StatusCreated)
+	}
+	var s deals.PipelineStats
+	c.Get("/api/deals/stats").Want(http.StatusOK).JSON(&s)
+	if s.Deals != 5 || s.OpenValue != 350.5 || s.WonValue != 1500 || s.WonThisMonth != 2 {
+		t.Errorf("stats = %+v, want 5 deals, 350.5 open, 1500 won, 2 won this month", s)
+	}
+	want := []deals.StageTotal{
+		{Stage: "lead", Deals: 1, Value: 100},
+		{Stage: "qualified", Deals: 0, Value: 0},
+		{Stage: "proposal", Deals: 1, Value: 250.5},
+		{Stage: "won", Deals: 2, Value: 1500},
+		{Stage: "lost", Deals: 1, Value: 70},
+	}
+	if !slices.Equal(s.ByStage, want) {
+		t.Errorf("by stage = %+v, want %+v", s.ByStage, want)
+	}
+	if e := c.Fork().Get("/api/deals/stats").Want(http.StatusUnauthorized).Error(); e.Code != "unauthorized" {
+		t.Errorf("stats without a session: %+v", e)
+	}
+}
