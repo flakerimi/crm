@@ -1,0 +1,12 @@
+.weft/
+.weft.lock
+.weft-new-*/
+.weft-old-*/
+node_modules/
+web/dist/
+web/.weft-types/
+/crm
+/crm.exe
+.env
+# The database, which DB_URL in .env names.
+/data/
