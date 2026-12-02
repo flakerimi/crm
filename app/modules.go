@@ -13,6 +13,7 @@ import (
 
 	"crm/app/companies"
 	"crm/app/contacts"
+	"crm/app/deals"
 	"crm/app/orders"
 )
 
@@ -33,5 +34,6 @@ func Modules() []warp.Module {
 		orders.Module(),
 		companies.Module(),
 		contacts.Module(),
+		deals.Module(),
 	}
 }
