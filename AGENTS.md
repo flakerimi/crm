@@ -3,7 +3,7 @@
 crm is a Weft app: Go serves the API (a `warp.App`, from `github.com/flakerimi/weft/warp`, with a list of modules) and the pages the build writes, in one binary. Weft 1.1.0 is unpacked in `.weft/`, which `weft` writes and you do not edit.
 Go gets Warp from GitHub: `go.mod` requires `github.com/flakerimi/weft` at the tag of this app's Weft release, and `go.sum` holds its checksums; commit both, and move the version with `weft upgrade`, not by hand.
 
-It was made with `weft create --dashboard`: the front page is a dashboard of the `orders` resource (`app/orders/`, as `weft scaffold` writes one, with `GET /api/orders/stats` beside its six routes), drawn by `web/components/OrdersOverview.vue` with `StatCard`, `BarChart` and `DonutChart` and read again as orders change; every signed-in page is inside `web/components/AppFrame.vue`, whose sidebar lists the pages.
+It is a CRM, made with `weft create --dashboard`: four resources as `weft scaffold` writes them, `companies`, `contacts` (each with an optional company), `deals` (a stage of lead, qualified, proposal, won or lost, with an optional company and contact) and `activities` (a note, call, email or meeting on an optional contact and deal). The front page draws the pipeline from `GET /api/deals/stats` with `web/components/PipelineOverview.vue`, read again as deals and activities change, and `/pipeline` is the deals as a board (`web/components/PipelineBoard.vue`). A scaffolded page does not put itself in the frame: wrap a new one in `AppFrame` and add it to the sidebar; every signed-in page is inside `web/components/AppFrame.vue`, whose sidebar lists the pages.
 
 ## Commands
 
@@ -33,7 +33,7 @@ Until the first `weft build`, `web/dist` holds only an empty marker (`weft creat
 | Path | What it is |
 | --- | --- |
 | `main.go`, `dist.go`, `dist_dev.go` | The server. `main.go` makes the `warp.App` and serves it; `dist.go` embeds `web/dist`; with `-tags dev`, as `weft dev` builds it, `dist_dev.go` embeds nothing |
-| `app/modules.go` | The one list of the app's modules: `middleware`, `data`, `mail`, `events`, `storage`, `auth`, `live`, `orders` |
+| `app/modules.go` | The one list of the app's modules: `middleware`, `data`, `mail`, `events`, `storage`, `auth`, `live`, `companies`, `contacts`, `deals`, `activities` |
 | `app/<name>/routes.go` | One module: its routes, under `/api` |
 | `.env`, `.env.sample` | The settings: the port, the database, `AUTH_SECRET` and `AUTH_OWNER_EMAIL`, and the login's, mail's, middleware's, storage's and live's, commented with their defaults; `.env` is not committed, `.env.sample` is and says what each one is |
 | `eslint.config.js`, `.mcp.json` | Weft's lint rules for your editor and `weft check`, and the MCP server (`weft mcp`) a client such as Claude Code starts |

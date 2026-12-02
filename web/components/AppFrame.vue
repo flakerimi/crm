@@ -17,7 +17,6 @@ const items: NavItem[] = [
   { label: 'Pipeline', to: '/pipeline', icon: 'kanban' },
   { label: 'Deals', to: '/deals', icon: 'handshake' },
   { label: 'Activities', to: '/activities', icon: 'list-checks' },
-  { label: 'Orders', to: '/orders', icon: 'receipt' },
   { label: 'Users', to: '/users', icon: 'users' },
   { label: 'Account', to: '/account', icon: 'user' },
 ].map((item) => ({ ...item, active: item.to === props.current }))

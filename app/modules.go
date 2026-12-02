@@ -15,7 +15,6 @@ import (
 	"crm/app/companies"
 	"crm/app/contacts"
 	"crm/app/deals"
-	"crm/app/orders"
 )
 
 // Modules is the one list of the app's modules, in the order they start:
@@ -32,7 +31,6 @@ func Modules() []warp.Module {
 		storage.Module(),
 		auth.Module(),
 		live.Module(),
-		orders.Module(),
 		companies.Module(),
 		contacts.Module(),
 		deals.Module(),
