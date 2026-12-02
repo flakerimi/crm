@@ -14,6 +14,7 @@ const items: NavItem[] = [
   { label: 'Dashboard', to: '/', icon: 'layout-dashboard' },
   { label: 'Companies', to: '/companies', icon: 'building-2' },
   { label: 'Contacts', to: '/contacts', icon: 'contact' },
+  { label: 'Pipeline', to: '/pipeline', icon: 'kanban' },
   { label: 'Deals', to: '/deals', icon: 'handshake' },
   { label: 'Activities', to: '/activities', icon: 'list-checks' },
   { label: 'Orders', to: '/orders', icon: 'receipt' },
