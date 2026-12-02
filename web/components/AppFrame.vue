@@ -12,6 +12,8 @@ const props = defineProps<{
 
 const items: NavItem[] = [
   { label: 'Dashboard', to: '/', icon: 'layout-dashboard' },
+  { label: 'Companies', to: '/companies', icon: 'building-2' },
+  { label: 'Contacts', to: '/contacts', icon: 'contact' },
   { label: 'Orders', to: '/orders', icon: 'receipt' },
   { label: 'Users', to: '/users', icon: 'users' },
   { label: 'Account', to: '/account', icon: 'user' },
@@ -20,7 +22,7 @@ const items: NavItem[] = [
 
 <template>
   <div data-weft-surface="app">
-    <AppShell :items="items" title="crm">
+    <AppShell :items="items" title="CRM">
       <template #actions><Island when="load" :component="SessionBar" /></template>
       <slot />
     </AppShell>

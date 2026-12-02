@@ -11,6 +11,8 @@ import (
 	"github.com/flakerimi/weft/warp/middleware"
 	"github.com/flakerimi/weft/warp/storage"
 
+	"crm/app/companies"
+	"crm/app/contacts"
 	"crm/app/orders"
 )
 
@@ -29,5 +31,7 @@ func Modules() []warp.Module {
 		auth.Module(),
 		live.Module(),
 		orders.Module(),
+		companies.Module(),
+		contacts.Module(),
 	}
 }
