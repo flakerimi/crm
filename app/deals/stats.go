@@ -5,12 +5,10 @@ import (
 	"time"
 
 	"github.com/flakerimi/weft/warp"
-	"github.com/flakerimi/weft/warp/data"
 )
 
 // PipelineStats is the answer of GET /api/deals/stats: the pipeline the
-// dashboard draws. Deals counts every deal; the sums are over the newest
-// statsMax of them.
+// dashboard draws, added up over every deal.
 type PipelineStats struct {
 	Deals        int          `json:"deals"`
 	OpenValue    float64      `json:"open_value"`
@@ -26,9 +24,6 @@ type StageTotal struct {
 	Value float64 `json:"value"`
 }
 
-// statsMax is how many deals, newest first, the sums are over.
-const statsMax = 5000
-
 // stages are a deal's stages in pipeline order; the model's enum lists the
 // same. open says which of them are still being worked.
 var (
@@ -36,42 +31,45 @@ var (
 	open   = map[string]bool{"lead": true, "qualified": true, "proposal": true}
 )
 
-// stats adds the deals up by stage. A deal counts as won this month when it
-// is won and was last changed this month (UTC): a deal keeps no time of its
-// own for when it was won.
+// stats adds the deals up in the database, by stage, over all of them. A
+// deal is won this month when won_at, the moment its stage became won, is in
+// this month (UTC) by the store's clock.
 func (m *module) stats(ctx context.Context, _ warp.None) (PipelineStats, error) {
 	s := PipelineStats{ByStage: make([]StageTotal, len(stages))}
 	at := map[string]int{}
 	for i, name := range stages {
 		s.ByStage[i].Stage, at[name] = name, i
 	}
-	now := time.Now().UTC()
-	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	const perPage = 100
-	for page := 1; page <= statsMax/perPage; page++ {
-		l, err := m.store.List(ctx, data.Query{Page: page, PerPage: perPage, Sort: "-id"})
-		if err != nil {
+	rows, err := m.db.Query(ctx, `SELECT stage, COUNT(*), COALESCE(SUM(amount), 0) FROM deals GROUP BY stage`)
+	if err != nil {
+		return PipelineStats{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var stage string
+		var n int
+		var value float64
+		if err := rows.Scan(&stage, &n, &value); err != nil {
 			return PipelineStats{}, err
 		}
-		s.Deals = l.Total
-		for _, d := range l.Items {
-			if i, ok := at[d.Stage]; ok {
-				s.ByStage[i].Deals++
-				s.ByStage[i].Value += d.Amount
-			}
-			switch {
-			case open[d.Stage]:
-				s.OpenValue += d.Amount
-			case d.Stage == "won":
-				s.WonValue += d.Amount
-				if !d.UpdatedAt.Before(month) {
-					s.WonThisMonth++
-				}
-			}
+		s.Deals += n
+		if i, ok := at[stage]; ok {
+			s.ByStage[i].Deals, s.ByStage[i].Value = n, value
 		}
-		if page*perPage >= l.Total {
-			break
+		switch {
+		case open[stage]:
+			s.OpenValue += value
+		case stage == "won":
+			s.WonValue += value
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return PipelineStats{}, err
+	}
+	now := m.db.Now()
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	if err := m.db.QueryRow(ctx, `SELECT COUNT(*) FROM deals WHERE stage = 'won' AND won_at >= ?`, month).Scan(&s.WonThisMonth); err != nil {
+		return PipelineStats{}, err
 	}
 	return s, nil
 }

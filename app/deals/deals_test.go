@@ -1,11 +1,13 @@
 package deals_test
 
 import (
+	"context"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/flakerimi/weft/warp/auth/authtest"
 	"github.com/flakerimi/weft/warp/data"
@@ -169,4 +171,73 @@ func TestPipelineStats(t *testing.T) {
 	if e := c.Fork().Get("/api/deals/stats").Want(http.StatusUnauthorized).Error(); e.Code != "unauthorized" {
 		t.Errorf("stats without a session: %+v", e)
 	}
+}
+
+// The pipeline adds up every deal, however many: past the 5000 the first
+// version stopped at, 230 deals made over HTTP and 5000 more written
+// straight to the table are all in the totals and in their stage.
+func TestPipelineStatsCountEveryDeal(t *testing.T) {
+	c := start(t)
+	authtest.Owner(t, c)
+	for i := 0; i < 230; i++ {
+		c.Post("/api/deals", map[string]any{"title": "d" + strconv.Itoa(i), "stage": "lead", "amount": 10}).Want(http.StatusCreated)
+	}
+	db := data.For(c.App)
+	ctx := t.Context()
+	at := db.Now()
+	if err := db.Tx(ctx, func(ctx context.Context) error {
+		for i := 0; i < 5000; i++ {
+			if _, err := db.Exec(ctx, `INSERT INTO deals (title, amount, stage, notes, created_at, updated_at) VALUES (?, 1, 'lost', '', ?, ?)`, "bulk"+strconv.Itoa(i), at, at); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var s deals.PipelineStats
+	c.Get("/api/deals/stats").Want(http.StatusOK).JSON(&s)
+	if s.Deals != 5230 || s.ByStage[0].Deals != 230 || s.ByStage[0].Value != 2300 || s.OpenValue != 2300 || s.ByStage[4].Deals != 5000 || s.ByStage[4].Value != 5000 {
+		t.Errorf("stats = %d deals, lead %+v, lost %+v, open %v; want 5230, 230 lead worth 2300, 5000 lost worth 5000", s.Deals, s.ByStage[0], s.ByStage[4], s.OpenValue)
+	}
+}
+
+// A deal is won when its stage becomes won: won_at is set then and kept
+// through edits that leave the stage alone, so a deal won last month and
+// renamed this month is not won this month. Leaving won clears it.
+func TestWonAtIsTheMomentOfWinning(t *testing.T) {
+	c := start(t)
+	authtest.Owner(t, c)
+	db := data.For(c.App)
+	now := time.Now().UTC()
+	lastMonth := time.Date(now.Year(), now.Month(), 1, 12, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
+	db.SetClock(func() time.Time { return lastMonth })
+
+	var old, fresh deals.Deal
+	c.Post("/api/deals", map[string]any{"title": "Old", "stage": "proposal"}).Want(http.StatusCreated).JSON(&old)
+	c.Patch("/api/deals/"+idOf(old), map[string]any{"stage": "won"}).Want(http.StatusOK)
+
+	db.SetClock(func() time.Time { return now })
+	c.Patch("/api/deals/"+idOf(old), map[string]any{"title": "Old, renamed"}).Want(http.StatusOK)
+	c.Post("/api/deals", map[string]any{"title": "Fresh", "stage": "won"}).Want(http.StatusCreated).JSON(&fresh)
+
+	var got deals.Deal
+	c.Get("/api/deals/" + idOf(old)).Want(http.StatusOK).JSON(&got)
+	if got.WonAt == nil || !got.WonAt.Equal(lastMonth) {
+		t.Errorf("won_at of the renamed deal = %v, want %v", got.WonAt, lastMonth)
+	}
+	var s deals.PipelineStats
+	c.Get("/api/deals/stats").Want(http.StatusOK).JSON(&s)
+	if s.WonThisMonth != 1 {
+		t.Errorf("won this month = %d, want 1 (only Fresh)", s.WonThisMonth)
+	}
+
+	c.Patch("/api/deals/"+idOf(fresh), map[string]any{"stage": "lost"}).Want(http.StatusOK)
+	c.Get("/api/deals/" + idOf(fresh)).Want(http.StatusOK).JSON(&got)
+	if got.WonAt != nil {
+		t.Errorf("won_at after leaving won = %v, want none", got.WonAt)
+	}
+
+	// won_at is the server's: a body that sends it is refused.
+	c.Patch("/api/deals/"+idOf(old), map[string]any{"won_at": now.Format(time.RFC3339)}).Want(http.StatusBadRequest)
 }

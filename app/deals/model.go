@@ -21,4 +21,7 @@ type Deal struct {
 	ContactID *int64     `json:"contact_id" data:"sort,filter,belongs_to=contacts"`
 	Contact   *data.Ref  `json:"contact,omitempty" warp:"readonly"`
 	Notes     string     `json:"notes" data:"search"`
+	// WonAt is when the deal's stage last became won, set by the server
+	// (wonAt in routes.go) and cleared when it leaves won.
+	WonAt *time.Time `json:"won_at" warp:"readonly" data:"sort"`
 }
