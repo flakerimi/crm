@@ -73,6 +73,15 @@ func (m *module) wonAt(ctx context.Context, e events.Event) {
 	}
 }
 
+// Start runs before the app serves: a deal from before seen_stage was kept
+// is given its stage as seen, so that its first edit after the upgrade is
+// judged against the stage it had. A won one keeps no won_at, since when it
+// was won is not known; one moved into won by that edit is stamped.
+func (m *module) Start(ctx context.Context) error {
+	_, err := m.db.Exec(ctx, `UPDATE deals SET seen_stage = stage WHERE seen_stage IS NULL OR seen_stage = ''`)
+	return err
+}
+
 // eventID is the deal's id in a store event, whose data is {"id": n}.
 func eventID(e events.Event) (int64, bool) {
 	var p struct {

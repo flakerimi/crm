@@ -22,9 +22,16 @@ import (
 // start starts the app's modules over a database file of the test's own.
 func start(t *testing.T) *warptest.Client {
 	t.Helper()
+	return startOn(t, filepath.Join(t.TempDir(), "data", "test.db"))
+}
+
+// startOn starts the app's modules over the database file at path: a second
+// start on the same file is the app started again after an upgrade.
+func startOn(t *testing.T, path string) *warptest.Client {
+	t.Helper()
 	return warptest.New(t, map[string]string{
 		"DB_DRIVER":        "sqlite",
-		"DB_URL":           "file:" + filepath.Join(t.TempDir(), "data", "test.db"),
+		"DB_URL":           "file:" + path,
 		"AUTH_SECRET":      "a secret for tests that is long enough to sign",
 		"AUTH_OWNER_EMAIL": "owner@example.com",
 	}, app.Modules()...)
@@ -242,32 +249,50 @@ func TestWonAtIsTheMomentOfWinning(t *testing.T) {
 	c.Patch("/api/deals/"+idOf(old), map[string]any{"won_at": now.Format(time.RFC3339)}).Want(http.StatusBadRequest)
 }
 
+// legacyDeals writes deals as the app kept them before won_at and
+// seen_stage, straight to the table, then starts the app again on the same
+// file, as an upgrade does, signed in as the owner. It answers the new
+// client and the deals' paths, in the order of stages.
+func legacyDeals(t *testing.T, stages ...string) (*warptest.Client, []string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "data", "test.db")
+	before := startOn(t, path)
+	db := data.For(before.App)
+	at := db.Now().Format("2006-01-02T15:04:05.000000000Z")
+	paths := []string{}
+	for i, stage := range stages {
+		res, err := db.Exec(t.Context(), `INSERT INTO deals (title, amount, stage, notes, seen_stage, created_at, updated_at) VALUES (?, 900, ?, '', '', ?, ?)`, "Legacy "+strconv.Itoa(i), stage, at, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		paths = append(paths, "/api/deals/"+strconv.FormatInt(id, 10))
+	}
+	after := startOn(t, path)
+	authtest.Owner(t, after)
+	return after, paths
+}
+
+// wonThisMonth is the dashboard's count of deals won this month.
+func wonThisMonth(c *warptest.Client) int {
+	var s deals.PipelineStats
+	c.Get("/api/deals/stats").Want(http.StatusOK).JSON(&s)
+	return s.WonThisMonth
+}
+
 // A won deal from before won_at has none, and when it was won is not known:
 // renaming it keeps it unknown and out of won this month. Leaving won and
 // winning it again is a real win, and is stamped then.
 func TestLegacyWonDealKeepsAnUnknownWinDate(t *testing.T) {
-	c := start(t)
-	authtest.Owner(t, c)
-	db := data.For(c.App)
-	start := db.Now()
-	at := start.Format("2006-01-02T15:04:05.000000000Z")
-	res, err := db.Exec(t.Context(), `INSERT INTO deals (title, amount, stage, notes, created_at, updated_at) VALUES ('Legacy', 900, 'won', '', ?, ?)`, at, at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, _ := res.LastInsertId()
-	path := "/api/deals/" + strconv.FormatInt(id, 10)
+	c, paths := legacyDeals(t, "won")
+	path := paths[0]
+	start := data.For(c.App).Now()
 
-	won := func() int {
-		var s deals.PipelineStats
-		c.Get("/api/deals/stats").Want(http.StatusOK).JSON(&s)
-		return s.WonThisMonth
-	}
 	var got deals.Deal
 	c.Patch(path, map[string]any{"title": "Legacy, renamed"}).Want(http.StatusOK)
 	c.Get(path).Want(http.StatusOK).JSON(&got)
-	if got.WonAt != nil || won() != 0 {
-		t.Fatalf("after a rename the legacy deal has won_at %v and won this month is %d, want none and 0", got.WonAt, won())
+	if got.WonAt != nil || wonThisMonth(c) != 0 {
+		t.Fatalf("after a rename the legacy deal has won_at %v and won this month is %d, want none and 0", got.WonAt, wonThisMonth(c))
 	}
 
 	c.Patch(path, map[string]any{"stage": "lost"}).Want(http.StatusOK)
@@ -278,7 +303,21 @@ func TestLegacyWonDealKeepsAnUnknownWinDate(t *testing.T) {
 
 	c.Patch(path, map[string]any{"stage": "won"}).Want(http.StatusOK)
 	c.Get(path).Want(http.StatusOK).JSON(&got)
-	if got.WonAt == nil || got.WonAt.Before(start) || won() != 1 {
-		t.Errorf("after winning it again, won_at = %v and won this month = %d, want a time now and 1", got.WonAt, won())
+	if got.WonAt == nil || got.WonAt.Before(start) || wonThisMonth(c) != 1 {
+		t.Errorf("after winning it again, won_at = %v and won this month = %d, want a time now and 1", got.WonAt, wonThisMonth(c))
+	}
+}
+
+// A deal from before the upgrade that is not won, whose first edit after it
+// moves it into won, is won then: the app knows its stage from the start.
+func TestLegacyOpenDealWonByItsFirstEdit(t *testing.T) {
+	c, paths := legacyDeals(t, "proposal")
+	start := data.For(c.App).Now()
+
+	c.Patch(paths[0], map[string]any{"stage": "won"}).Want(http.StatusOK)
+	var got deals.Deal
+	c.Get(paths[0]).Want(http.StatusOK).JSON(&got)
+	if got.WonAt == nil || got.WonAt.Before(start) || wonThisMonth(c) != 1 {
+		t.Errorf("after its first edit into won, won_at = %v and won this month = %d, want a time now and 1", got.WonAt, wonThisMonth(c))
 	}
 }
