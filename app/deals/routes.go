@@ -34,10 +34,12 @@ func (m *module) Register(app *warp.App) error {
 	return nil
 }
 
-// wonAt runs after a deal is made or changed: a won deal with no won_at gets
-// the store's time, and a deal that is no longer won loses it. An edit that
-// leaves a won deal won keeps the time it was won; the write it makes emits
-// deals.updated again, which then changes nothing.
+// wonAt runs after a deal is made or changed, and stamps won_at with the
+// store's time only when the deal is won now and was not before: made won,
+// or moved into won from a stage it has been seen in. A deal that leaves won
+// loses its won_at. Any other change keeps won_at as it is, unknown on a
+// deal won before the app kept it. seen_stage then records the stage, and
+// the write emits deals.updated again, which changes nothing.
 func (m *module) wonAt(ctx context.Context, e events.Event) {
 	id, ok := eventID(e)
 	if !ok {
@@ -47,16 +49,26 @@ func (m *module) wonAt(ctx context.Context, e events.Event) {
 	if err != nil {
 		return // deleted since, or the database is gone: nothing to keep
 	}
-	switch won := d.Stage == "won"; {
-	case won && d.WonAt == nil:
+	fields := []string{}
+	won, wasWon := d.Stage == "won", d.SeenStage == "won"
+	seen := d.SeenStage != "" || e.Name == "deals.created"
+	switch {
+	case won && !wasWon && seen:
 		now := m.db.Now()
 		d.WonAt = &now
+		fields = append(fields, "won_at")
 	case !won && d.WonAt != nil:
 		d.WonAt = nil
-	default:
+		fields = append(fields, "won_at")
+	}
+	if d.SeenStage != d.Stage {
+		d.SeenStage = d.Stage
+		fields = append(fields, "seen_stage")
+	}
+	if len(fields) == 0 {
 		return
 	}
-	if _, err := m.store.Update(ctx, id, &d, []string{"won_at"}); err != nil {
+	if _, err := m.store.Update(ctx, id, &d, fields); err != nil {
 		slog.Error("deals: could not keep won_at", "id", id, "err", err)
 	}
 }

@@ -184,7 +184,7 @@ func TestPipelineStatsCountEveryDeal(t *testing.T) {
 	}
 	db := data.For(c.App)
 	ctx := t.Context()
-	at := db.Now()
+	at := db.Now().Format("2006-01-02T15:04:05.000000000Z")
 	if err := db.Tx(ctx, func(ctx context.Context) error {
 		for i := 0; i < 5000; i++ {
 			if _, err := db.Exec(ctx, `INSERT INTO deals (title, amount, stage, notes, created_at, updated_at) VALUES (?, 1, 'lost', '', ?, ?)`, "bulk"+strconv.Itoa(i), at, at); err != nil {
@@ -240,4 +240,45 @@ func TestWonAtIsTheMomentOfWinning(t *testing.T) {
 
 	// won_at is the server's: a body that sends it is refused.
 	c.Patch("/api/deals/"+idOf(old), map[string]any{"won_at": now.Format(time.RFC3339)}).Want(http.StatusBadRequest)
+}
+
+// A won deal from before won_at has none, and when it was won is not known:
+// renaming it keeps it unknown and out of won this month. Leaving won and
+// winning it again is a real win, and is stamped then.
+func TestLegacyWonDealKeepsAnUnknownWinDate(t *testing.T) {
+	c := start(t)
+	authtest.Owner(t, c)
+	db := data.For(c.App)
+	start := db.Now()
+	at := start.Format("2006-01-02T15:04:05.000000000Z")
+	res, err := db.Exec(t.Context(), `INSERT INTO deals (title, amount, stage, notes, created_at, updated_at) VALUES ('Legacy', 900, 'won', '', ?, ?)`, at, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	path := "/api/deals/" + strconv.FormatInt(id, 10)
+
+	won := func() int {
+		var s deals.PipelineStats
+		c.Get("/api/deals/stats").Want(http.StatusOK).JSON(&s)
+		return s.WonThisMonth
+	}
+	var got deals.Deal
+	c.Patch(path, map[string]any{"title": "Legacy, renamed"}).Want(http.StatusOK)
+	c.Get(path).Want(http.StatusOK).JSON(&got)
+	if got.WonAt != nil || won() != 0 {
+		t.Fatalf("after a rename the legacy deal has won_at %v and won this month is %d, want none and 0", got.WonAt, won())
+	}
+
+	c.Patch(path, map[string]any{"stage": "lost"}).Want(http.StatusOK)
+	c.Get(path).Want(http.StatusOK).JSON(&got)
+	if got.WonAt != nil {
+		t.Fatalf("after leaving won, won_at = %v, want none", got.WonAt)
+	}
+
+	c.Patch(path, map[string]any{"stage": "won"}).Want(http.StatusOK)
+	c.Get(path).Want(http.StatusOK).JSON(&got)
+	if got.WonAt == nil || got.WonAt.Before(start) || won() != 1 {
+		t.Errorf("after winning it again, won_at = %v and won this month = %d, want a time now and 1", got.WonAt, won())
+	}
 }

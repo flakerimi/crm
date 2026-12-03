@@ -24,6 +24,9 @@ type StageTotal struct {
 	Value float64 `json:"value"`
 }
 
+// storedTime is the layout the store keeps a time in.
+const storedTime = "2006-01-02T15:04:05.000000000Z"
+
 // stages are a deal's stages in pipeline order; the model's enum lists the
 // same. open says which of them are still being worked.
 var (
@@ -68,7 +71,9 @@ func (m *module) stats(ctx context.Context, _ warp.None) (PipelineStats, error) 
 	}
 	now := m.db.Now()
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	if err := m.db.QueryRow(ctx, `SELECT COUNT(*) FROM deals WHERE stage = 'won' AND won_at >= ?`, month).Scan(&s.WonThisMonth); err != nil {
+	// Times are kept as fixed-width RFC 3339 text in UTC, so the month's
+	// first moment in the same layout compares as text.
+	if err := m.db.QueryRow(ctx, `SELECT COUNT(*) FROM deals WHERE stage = 'won' AND won_at >= ?`, month.Format(storedTime)).Scan(&s.WonThisMonth); err != nil {
 		return PipelineStats{}, err
 	}
 	return s, nil

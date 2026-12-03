@@ -22,6 +22,11 @@ type Deal struct {
 	Contact   *data.Ref  `json:"contact,omitempty" warp:"readonly"`
 	Notes     string     `json:"notes" data:"search"`
 	// WonAt is when the deal's stage last became won, set by the server
-	// (wonAt in routes.go) and cleared when it leaves won.
+	// (wonAt in routes.go) and cleared when it leaves won. A deal won before
+	// the app kept it has none: when it was won is not known.
 	WonAt *time.Time `json:"won_at" warp:"readonly" data:"sort"`
+	// SeenStage is the stage wonAt last saw, so that it can tell a move into
+	// won from an edit of a deal that was won already. Empty on a deal from
+	// before the app kept it.
+	SeenStage string `json:"seen_stage" warp:"readonly"`
 }
