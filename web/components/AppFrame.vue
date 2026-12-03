@@ -1,8 +1,14 @@
 <script setup vapor lang="ts">
-// The frame round every signed-in page: the sidebar with the app's pages,
-// drawn on the server, and who is signed in, an island, at the top. Add a
-// page to `items` when you add one to web/pages.
+// The frame round every signed-in page: the sidebar with the app's pages
+// and, at the top, who is signed in. Its sidebar toggle and, on a narrow
+// screen, its menu run in the browser, and an island takes no slot: so a
+// page draws the frame and what is inside it in one component, its screen
+// (DashboardScreen.vue is the front page's), and makes that its island.
+// Add a page to `items` when you add one to web/pages. The frame brings the
+// app's stylesheet (web/styles/app.css) and, in its header, the search.
 import type { NavItem } from '@weft/ui'
+import '../styles/app.css'
+import Launcher from './Launcher.vue'
 import SessionBar from './SessionBar.vue'
 
 const props = defineProps<{
@@ -25,6 +31,7 @@ const items: NavItem[] = [
 <template>
   <div data-weft-surface="app">
     <AppShell :items="items" title="CRM">
+      <template #header><Launcher /></template>
       <template #actions><Island when="load" :component="SessionBar" /></template>
       <slot />
     </AppShell>

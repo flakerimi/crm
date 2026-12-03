@@ -1,17 +1,13 @@
 <script setup vapor lang="ts">
+// Activities. The page is its screen, one island: the frame's sidebar toggle
+// and its menu on a narrow screen run in the browser, and an island takes
+// no slot, so the frame and what is inside it hydrate together.
 import { useHead } from '@weft/ui'
-import AppFrame from '../../components/AppFrame.vue'
-import ActivitiesTable from '../../components/ActivitiesTable.vue'
+import ActivitiesScreen from '../../components/ActivitiesScreen.vue'
 
 useHead({ title: 'Activities', description: 'The activities the app keeps.' })
 </script>
 
 <template>
-  <AppFrame current="/activities">
-    <Page title="Activities">
-      <Section>
-        <Island when="load" :component="ActivitiesTable" />
-      </Section>
-    </Page>
-  </AppFrame>
+  <Island when="load" :component="ActivitiesScreen" />
 </template>

@@ -1,0 +1,43 @@
+/* The dashboard's own look, over Weft's components: how a title, a figure's
+   small print and a name in a table are set. The frame brings it to every
+   signed-in page. Only --weft-* tokens, each with a fallback, so the app
+   takes any theme, light or dark. */
+
+/* A page's title may say what it covers in a second, quieter part. */
+.dash-title span {
+  color: var(--weft-color-text-muted, #71717a);
+}
+
+/* Small print beside a figure: counts, sums, dates. In the mono face, so
+   digits line up down a column. */
+.dash-meta {
+  font-family: var(--weft-font-mono, ui-monospace, monospace);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--weft-color-text-muted, #71717a);
+}
+
+/* The search in the header: as wide as a field, since it stands for one. */
+.weft-button.launcher {
+  justify-content: flex-start;
+  min-inline-size: min(17rem, 40vw);
+  color: var(--weft-color-text-muted, #71717a);
+  font-weight: 400;
+}
+.launcher .weft-button__content { flex: 1; gap: var(--weft-space-1, 0.25rem); }
+.launcher__words { flex: 1; text-align: start; }
+
+/* A name in a table is a link, and looks like a name until the pointer is on it. */
+a.weft-link.dash-name {
+  color: inherit;
+  font-weight: 500;
+  text-decoration: none;
+}
+a.weft-link.dash-name:hover { text-decoration: underline; }
+
+/* Who is signed in: on a narrow screen the picture says it. */
+@media (max-width: 639.98px) {
+  .weft-button.launcher { min-inline-size: 0; }
+  .launcher .weft-kbd,
+  .dash-who__address { display: none; }
+}

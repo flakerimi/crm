@@ -1,21 +1,13 @@
 <script setup vapor lang="ts">
+// Dashboard. The page is its screen, one island: the frame's sidebar toggle
+// and its menu on a narrow screen run in the browser, and an island takes
+// no slot, so the frame and what is inside it hydrate together.
 import { useHead } from '@weft/ui'
-import AppFrame from '../components/AppFrame.vue'
-import PipelineOverview from '../components/PipelineOverview.vue'
-import DealsTable from '../components/DealsTable.vue'
+import DashboardScreen from '../components/DashboardScreen.vue'
 
-useHead({ title: 'Dashboard', description: 'The pipeline, what was won and what is still to do.' })
+useHead({ title: 'Dashboard', description: 'The pipeline, as it changes.' })
 </script>
 
 <template>
-  <AppFrame current="/">
-    <Page title="Dashboard" description="The pipeline, as it changes.">
-      <Section>
-        <Island when="load" :component="PipelineOverview" />
-      </Section>
-      <Section title="Deals">
-        <Island when="load" :component="DealsTable" />
-      </Section>
-    </Page>
-  </AppFrame>
+  <Island when="load" :component="DashboardScreen" />
 </template>
