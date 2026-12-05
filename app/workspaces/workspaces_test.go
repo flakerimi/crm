@@ -573,3 +573,66 @@ func TestLiveEndsForARemovedMember(t *testing.T) {
 		t.Fatal("the removed member's stream was still open after 10 seconds")
 	}
 }
+
+// A prefixed request is a member's: /w/<id>/api/auth/* reads the account as
+// /api/auth/* does, for a member of <id> alone; removed, the member is
+// refused there and keeps the unprefixed routes, to sign in and recover, and
+// signing out works either way. A workspace role grants nothing in auth.
+func TestPrefixedAccountRoutesNeedMembership(t *testing.T) {
+	c := start(t)
+	a := owned(t, c)
+	b := made(t, c, "Beta")
+	m, u := joined(t, c, a.ID, "member")
+
+	for _, path := range []string{"/api/auth/me", "/api/auth/sessions"} {
+		m.Get(path).Want(http.StatusOK)
+		m.Get(in(a.ID) + path).Want(http.StatusOK)
+		c.Get(in(b.ID) + path).Want(http.StatusOK)
+		m.Get(in(b.ID) + path).Want(http.StatusForbidden)
+	}
+	var me auth.User
+	m.Get(in(a.ID) + "/api/auth/me").Want(http.StatusOK).JSON(&me)
+	if me.ID != u.ID || me.Role != "viewer" {
+		t.Errorf("the prefixed me is %+v, want the account as it is, app role viewer", me)
+	}
+	m.Get(in(a.ID) + "/api/auth/users").Want(http.StatusForbidden) // the app role decides auth
+	m.Get(in(a.ID) + "/api/workspaces").Want(http.StatusOK)
+	m.Get(in(b.ID) + "/api/workspaces").Want(http.StatusForbidden)
+	c.Fork().Get(in(a.ID) + "/api/auth/me").Want(http.StatusUnauthorized)
+
+	c.Delete("/api/workspaces/" + id(a.ID) + "/members/" + id(u.ID)).Want(http.StatusNoContent)
+	m.Get(in(a.ID) + "/api/auth/me").Want(http.StatusForbidden)
+	m.Get(in(a.ID) + "/api/auth/sessions").Want(http.StatusForbidden)
+	m.Get("/api/auth/me").Want(http.StatusOK)
+	m.Get("/api/auth/sessions").Want(http.StatusOK)
+	m.Post(in(a.ID)+"/api/auth/logout", nil).Want(http.StatusNoContent)
+	m.Get("/api/auth/me").Want(http.StatusUnauthorized)
+}
+
+// A stream that drops and comes back says ready again, so a client that
+// reads its data again on ready misses nothing the stream did not replay.
+func TestLiveSaysReadyOnEveryConnect(t *testing.T) {
+	c := start(t)
+	a := owned(t, c)
+	srv := httptest.NewServer(c.App.Handler())
+	defer srv.Close()
+	hc := liveClient(t, srv, "owner@example.com")
+	for range 2 {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		r, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/workspaces/live?workspace="+id(a.ID), nil)
+		res, err := hc.Do(r)
+		if err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("connect: %v %v", err, res)
+		}
+		sc := bufio.NewScanner(res.Body)
+		ready := false
+		for !ready && sc.Scan() {
+			ready = sc.Text() == "event: ready"
+		}
+		res.Body.Close()
+		cancel()
+		if !ready {
+			t.Fatal("a connect did not say ready")
+		}
+	}
+}

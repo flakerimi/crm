@@ -5,7 +5,8 @@
   "weft":{"version":"1.1.3","theme":"neutral"},
   "scripts": {
     "lint": "eslint web",
-    "typecheck": "vue-tsc -p web/tsconfig.json"
+    "typecheck": "vue-tsc -p web/tsconfig.json",
+    "test:web": "node --test web/*.test.ts"
   },
   "dependencies": {
     "@weft/themes": "workspace:*",

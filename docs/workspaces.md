@@ -37,7 +37,7 @@ A request that names no workspace is answered 400 `Say which workspace: put /w/<
 The server never falls back to a remembered workspace, so a call sent before a switch acts, and answers, in the workspace it was sent for, and two tabs on two workspaces never mix.
 
 The account's current workspace (`POST /api/workspaces/{id}/select`, read with `GET /api/workspaces/current`) is only the preference a new tab opens with: the last one selected while the account is still a member of it, or else the lowest-id workspace it belongs to.
-Every route under `/api` takes the prefix, so one `setBase` serves the whole client: the routes that do not act in a workspace (`/api/auth/*`, `/api/hello`, and the `/api/workspaces` routes, which name a workspace in their own path where they need one) ignore it and check nothing about it.
+Every route under `/api` takes the prefix, so one `setBase` serves the whole client, and a prefixed request is a member's: with no session it is 401, and from an account that is not a member of that workspace (or no longer is) 403, whatever the route, `/api/auth/*` included. Past that, the route decides as it does unprefixed: a workspace role grants nothing in `/api/auth/*`, where the app role still rules. Two routes are let through regardless, `POST /api/auth/logout` and `/api/auth/logout/everywhere`, so a removed member's tab can still sign out. The unprefixed routes are unchanged, so signing in and recovery never depend on a membership.
 
 ## Routes
 
@@ -79,9 +79,9 @@ Instead `GET /api/workspaces/live?workspace=<id>` (no `/w/` prefix; Warp streams
 
 - `event: ready` first, then one event per committed change: `event: change`, `data: {"workspace_id":3,"resource":"deals","action":"updated","id":7}`, with `action` one of `created`, `updated`, `deleted`;
 - `: ping` every 25 seconds, when membership is checked again: a removed member's stream ends;
-- no replay: a client that reconnects reads its data again.
+- no replay: every connect starts with `ready`, the first and each after a reconnect, and a client reads its data again on each `ready`, so a change sent while it was away is not missed.
 
-**For `crm-ui-v13`:** a `useWorkspaceLive(id, resources, onChange)` composable over `EventSource('/api/workspaces/live?workspace=' + id)` takes the place of `useLive` and of `DataTable`'s `live`; on a change it refreshes what it shows. Switching workspace calls `setBase('/w/' + id)`, closes the stream, clears cached lists and search results, drops any answer that arrives for the workspace left, and opens a new stream.
+**For `crm-ui-v13`:** a `useWorkspaceLive(id, resources, onChange)` composable over `EventSource('/api/workspaces/live?workspace=' + id)` takes the place of `useLive` and of `DataTable`'s `live`; on a change, and on every `ready`, it refreshes what it shows (`web/live-stream.ts`, tested by `pnpm test:web`). Switching workspace calls `setBase('/w/' + id)`, closes the stream, clears cached lists and search results, drops any answer that arrives for the workspace left, and opens a new stream.
 Until the switcher lands, `AppFrame` opens on the account's current workspace (`web/workspace.ts`), so the pages keep working.
 
 ## The upgrade

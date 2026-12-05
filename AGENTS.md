@@ -24,6 +24,7 @@ weft check      # Weft's lint rules, the type check and go vet
 go test ./...   # the Go tests; in a fresh clone, run weft unpack first
 pnpm lint       # Weft's lint rules over web/; each finding names what to use instead
 pnpm typecheck  # check the Vue files
+pnpm test:web   # the web's own tests (node --test web/*.test.ts)
 ```
 
 To add a resource (a model and its six routes), run `weft scaffold` with its name and typed fields (https://weft.base.al/docs/reference/scaffold); it writes the pages too (a `DataTable` and the record's page), or only the Go with `--api`. To add a route, add it in a module's `Register` with `warp.Get(app, "/path", fn)`; to add a module, make `app/<name>/` with a `Module()` and list it in `app/modules.go`. `weft dev` restarts the Go server when a `.go` file or `.env` changes.
