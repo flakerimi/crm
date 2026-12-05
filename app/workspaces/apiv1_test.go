@@ -640,3 +640,56 @@ func TestV1TokenListIsWhole(t *testing.T) {
 		t.Errorf("tokens are not newest first down to the oldest: first %q, last id %d", list[0].Name, list[104].ID)
 	}
 }
+
+// A Warp key acts with the lower of its role and its person's workspace role
+// on each action: a viewer key of a workspace's administrator reads, and
+// every create, update and delete through it is 403, while the owner's owner
+// key does all four.
+func TestV1WarpKeyRoleCapsTheAction(t *testing.T) {
+	c := warptest.New(t, map[string]string{
+		"DB_DRIVER":        "sqlite",
+		"DB_URL":           "file:" + filepath.Join(t.TempDir(), "data", "test.db"),
+		"AUTH_SECRET":      "a secret for tests that is long enough to sign",
+		"AUTH_OWNER_EMAIL": "owner@example.com",
+		"API_KEYS":         "on",
+	}, app.Modules()...)
+	a := owned(t, c)
+	key := func(c *warptest.Client, role string) string {
+		t.Helper()
+		var k struct {
+			Secret string `json:"secret"`
+		}
+		c.Post("/api/auth/keys", map[string]any{"name": "Script " + role, "role": role}).Want(http.StatusCreated).JSON(&k)
+		return k.Secret
+	}
+	var ct struct {
+		ID int64 `json:"id"`
+	}
+	c.Post(in(a.ID)+"/api/contacts", map[string]any{"first_name": "Kept"}).Want(http.StatusCreated).JSON(&ct)
+	contact := "/api/v1/contacts/" + id(ct.ID)
+
+	admin, _ := joined(t, c, a.ID, "administrator")
+	viewerKey := key(admin, "viewer")
+	bearer(c, "GET", "/api/v1/contacts", viewerKey, a.ID, nil).Want(http.StatusOK)
+	bearer(c, "GET", contact, viewerKey, a.ID, nil).Want(http.StatusOK)
+	bearer(c, "GET", "/api/v1/deals/stats", viewerKey, a.ID, nil).Want(http.StatusOK)
+	for _, r := range []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", "/api/v1/contacts", map[string]any{"first_name": "Not made"}},
+		{"PATCH", contact, map[string]any{"first_name": "Not changed"}},
+		{"DELETE", contact, nil},
+	} {
+		wantMessage(t, bearer(c, r.method, r.path, viewerKey, a.ID, r.body), http.StatusForbidden, "This key's role does not allow this.")
+	}
+
+	ownerKey := key(c, "owner")
+	var made struct {
+		ID int64 `json:"id"`
+	}
+	bearer(c, "POST", "/api/v1/contacts", ownerKey, a.ID, map[string]any{"first_name": "Made"}).Want(http.StatusCreated).JSON(&made)
+	bearer(c, "PATCH", "/api/v1/contacts/"+id(made.ID), ownerKey, a.ID, map[string]any{"first_name": "Changed"}).Want(http.StatusOK)
+	bearer(c, "DELETE", "/api/v1/contacts/"+id(made.ID), ownerKey, a.ID, nil).Want(http.StatusNoContent)
+	bearer(c, "GET", contact, ownerKey, a.ID, nil).Want(http.StatusOK)
+}
