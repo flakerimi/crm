@@ -19,17 +19,19 @@ var tokenIn = regexp.MustCompile(`/invitation#token=([A-Za-z0-9_-]+)`)
 
 // invite invites email to workspace ws with role, as c, and returns the
 // invitation and the token its mail carries.
-func invite(t *testing.T, c *warptest.Client, ws int64, email, role string) (workspaces.Invitation, string) {
+func invite(t *testing.T, c *warptest.Client, ws int64, email, role string) (workspaces.WorkspaceInvitation, string) {
 	t.Helper()
-	var inv workspaces.Invitation
+	var inv workspaces.WorkspaceInvitation
 	c.Post("/api/workspaces/"+id(ws)+"/invitations", map[string]any{"email": email, "role": role}).Want(http.StatusCreated).JSON(&inv)
 	msg := mailtest.Last(t, c.App, email)
 	m := tokenIn.FindStringSubmatch(msg.Text)
 	if m == nil {
 		t.Fatalf("the invitation's mail has no link: %q", msg.Text)
 	}
-	if !strings.Contains(msg.Subject+msg.Text, "Main") && !strings.Contains(msg.Subject+msg.Text, "Beta") {
-		t.Errorf("the mail does not name the workspace: %q %q", msg.Subject, msg.Text)
+	for _, v := range mine(c) {
+		if v.ID == ws && !strings.Contains(msg.Subject, v.Name) {
+			t.Errorf("the mail does not name the workspace %q: %q", v.Name, msg.Subject)
+		}
 	}
 	return inv, m[1]
 }
@@ -45,7 +47,7 @@ func join(t *testing.T, c *warptest.Client, token, email string) *warptest.Clien
 
 // states is each invitation's address and state, newest first.
 func states(c *warptest.Client, ws int64) []string {
-	var l []workspaces.Invitation
+	var l []workspaces.WorkspaceInvitation
 	c.Get("/api/workspaces/" + id(ws) + "/invitations").Want(http.StatusOK).JSON(&l)
 	out := []string{}
 	for _, v := range l {

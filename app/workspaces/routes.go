@@ -25,6 +25,7 @@ type module struct {
 	workspaces  *data.Store[Workspace]
 	memberships *data.Store[Membership]
 	choices     *data.Store[Choice]
+	invitations *data.Store[invitationRow]
 }
 
 // Module returns the module, for app/modules.go to list before the four
@@ -84,6 +85,7 @@ func (m *module) Register(app *warp.App) error {
 	warp.Delete(app, "/workspaces/{id}/members/{user_id}", m.removeMember, warp.Name("remove_member"), in)
 	app.Handle("GET /workspaces/live", http.HandlerFunc(m.live), warp.Name("live"), warp.Streaming())
 
+	m.invitationRoutes(app)
 	m.bus.On("users.created", m.firstOwner)
 	return nil
 }

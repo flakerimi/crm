@@ -64,8 +64,8 @@ An invitation brings one address into one workspace with one role. It is made by
 
 | Name | Route | Takes | Answers | Who |
 | --- | --- | --- | --- | --- |
-| `invitations` | `GET /api/workspaces/{id}/invitations` | | `[]Invitation` (`id`, `email`, `role`, `invited_by`, `expires_at`, `state`: `pending`, `accepted`, `revoked` or `expired`), newest first | administrator, owner |
-| `invite` | `POST /api/workspaces/{id}/invitations` | `{email, role}` | 201 `Invitation`, and the mail | administrator (viewer or member), owner (any role) |
+| `invitations` | `GET /api/workspaces/{id}/invitations` | | `[]WorkspaceInvitation` (`id`, `email`, `role`, `invited_by`, `expires_at`, `state`: `pending`, `accepted`, `revoked` or `expired`), newest first | administrator, owner |
+| `invite` | `POST /api/workspaces/{id}/invitations` | `{email, role}` | 201 `WorkspaceInvitation`, and the mail | administrator (viewer or member), owner (any role) |
 | `revoke_invitation` | `DELETE /api/workspaces/{id}/invitations/{invitation_id}` | | 204 | administrator (one for viewer or member), owner (any) |
 | `invitation` | `POST /api/workspaces/invitation` | `{token}` | `InvitationView` (`workspace`, `email`, `role`, `has_account`) | anyone holding the token |
 | `accept` | `POST /api/workspaces/invitation/accept` | `{token}` | `View` of the workspace joined | the signed-in account whose email is the invitation's |
