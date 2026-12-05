@@ -18,8 +18,8 @@ A person has one account (Warp's `auth`) and, per workspace, at most one members
 | --- | --- | --- | --- |
 | `viewer` | read | read | read |
 | `member` | read, create, edit | read | read |
-| `administrator` | read, create, edit, delete | read, add, change, remove (not owners, nor above their own role) | read, rename |
-| `owner` | as administrator | as administrator, and owners too | as administrator, and transfer ownership |
+| `administrator` | read, create, edit, delete | read; add, change and remove viewers and members, and make them nothing above member | read, rename |
+| `owner` | as administrator | every role: only an owner appoints, demotes or removes an administrator or an owner | as administrator |
 
 - A workspace always keeps at least one owner: removing or demoting the last one is refused (409).
 - No one changes their own role or removes themselves (409), as in Warp's `/users`.
@@ -28,13 +28,16 @@ A person has one account (Warp's `auth`) and, per workspace, at most one members
 
 ## Which workspace a request is for
 
-Every route of the four resources, their stats and the live stream acts in one workspace, the request's:
+Every route of the four resources, their stats and the live stream acts in one workspace, which the request names itself:
 
-1. the header `X-Workspace: <id>`, when sent (for the mobile and integration API);
-2. otherwise the account's current workspace, which `POST /api/workspaces/{id}/select` sets and the web uses.
+1. the path prefix `/w/<id>` in front of `/api` (`/w/3/api/deals`), which the web sends by `setBase('/w/3')` from the generated client, so every call of a tab carries the workspace that tab shows; or
+2. the header `X-Workspace: <id>`, for the mobile and integration API.
 
-With neither, or for a workspace the account is not a member of, the answer is 403 `Choose a workspace you belong to.`.
-The web never sends the header: it selects, then reads.
+A request that names no workspace is answered 400 `Say which workspace: put /w/<id> in front of /api, or send X-Workspace.`; one naming a workspace the account is not a member of, or one that does not exist, 403 `Choose a workspace you belong to.`; one naming two different workspaces, 400.
+The server never falls back to a remembered workspace, so a call sent before a switch acts, and answers, in the workspace it was sent for, and two tabs on two workspaces never mix.
+
+The account's current workspace (`POST /api/workspaces/{id}/select`, read with `GET /api/workspaces/current`) is only the preference a new tab opens with: the last one selected while the account is still a member of it, or else the lowest-id workspace it belongs to.
+The `/api/workspaces` routes take the prefix too and ignore it, except where they name a workspace in their own path.
 
 ## Routes
 
@@ -48,12 +51,13 @@ The web never sends the header: it selects, then reads.
 | `current` | `GET /api/workspaces/current` | | `WorkspaceView`, or 403 as above | a member |
 | `update` | `PATCH /api/workspaces/{id}` | `{name}` | `WorkspaceView` | administrator, owner |
 | `members` | `GET /api/workspaces/{id}/members` | | `[]Member` (`user_id`, `email`, `name`, `role`) | any member |
-| `add_member` | `POST /api/workspaces/{id}/members` | `{email, role}` | 201 `Member` | administrator, owner |
-| `update_member` | `PATCH /api/workspaces/{id}/members/{user_id}` | `{role}` | `Member` | administrator, owner |
-| `remove_member` | `DELETE /api/workspaces/{id}/members/{user_id}` | | 204 | administrator, owner |
+| `add_member` | `POST /api/workspaces/{id}/members` | `{email, role}` | 201 `Member` | administrator (viewer or member), owner (any role) |
+| `update_member` | `PATCH /api/workspaces/{id}/members/{user_id}` | `{role}` | `Member` | administrator (between viewer and member), owner (any role) |
+| `remove_member` | `DELETE /api/workspaces/{id}/members/{user_id}` | | 204 | administrator (a viewer or member), owner (anyone) |
 
+An administrator who gives or takes a role above member is answered 403 `Only an owner appoints administrators and owners.`.
 `add_member` takes an address that already has an account (422 on `email` otherwise, `This address has no account yet; invite it first.`).
-Invitations bound to a workspace, their expiry and revocation, and ownership transfer as its own step are row `crm-isolation`'s.
+Invitations bound to a workspace, their expiry and revocation are row `crm-isolation`'s.
 
 ### The four resources
 
@@ -71,25 +75,26 @@ Each record answers `workspace_id`, read-only. Each route acts in the request's 
 ## Live changes
 
 Warp's `/api/live` topics are app-wide, so the four resources declare none there, and `/api/live?topic=deals` answers 404.
-Instead `GET /api/workspaces/live` streams the request's workspace only, as server-sent events:
+Instead `GET /api/workspaces/{id}/live` (no `/w/` prefix) streams workspace `id` only, to a member of it (403 otherwise), as server-sent events:
 
 - `event: ready` first, then one event per committed change: `event: change`, `data: {"workspace_id":3,"resource":"deals","action":"updated","id":7}`, with `action` one of `created`, `updated`, `deleted`;
 - `: ping` every 25 seconds, when membership is checked again: a removed member's stream ends;
 - no replay: a client that reconnects reads its data again.
 
-**For `crm-ui-v13`:** a `useWorkspaceLive(resources, onChange)` composable over `EventSource('/api/workspaces/live')` takes the place of `useLive` and of `DataTable`'s `live`; on a change it refreshes what it shows. Switching workspace closes the stream, clears cached lists and search results, and opens a new one.
+**For `crm-ui-v13`:** a `useWorkspaceLive(id, resources, onChange)` composable over `EventSource('/api/workspaces/' + id + '/live')` takes the place of `useLive` and of `DataTable`'s `live`; on a change it refreshes what it shows. Switching workspace calls `setBase('/w/' + id)`, closes the stream, clears cached lists and search results, drops any answer that arrives for the workspace left, and opens a new stream.
+Until the switcher lands, `AppFrame` opens on the account's current workspace (`web/workspace.ts`), so the pages keep working.
 
 ## The upgrade
 
 At start, before the app serves, the `workspaces` module:
 
-1. makes the workspace `Main` if there is none;
-2. puts every record of the four resources that has no workspace into the lowest-id workspace, keeping its id and relations;
-3. gives every account without a membership in that workspace one, with its app-wide role.
+1. once, in one transaction that ends by writing the marker `workspaces-1` to the table `crm_migrations`: makes the workspace `Main` and gives every account that exists then a membership of it with its app-wide role; with the marker written, this step never runs again;
+2. at every start: puts every record of the four resources that has no workspace into the lowest-id workspace, keeping its id and relations (only records an older binary wrote have none).
 
-Each step changes only what is missing, so a second start changes nothing.
+So a second start changes nothing; a member removed, or an account made, after the upgrade is never given `Main` by a restart.
+An account made later belongs to no workspace until it is added, with one exception: the app's first owner, made at setup on a new install, becomes the owner of `Main` when it is made while no workspace has any member.
 After the upgrade, counts and stats are what they were.
 
 ## Not in this row
 
-Workspace invitations and ownership transfer (`crm-isolation`), tokens and integration credentials (`crm-api-v1`), webhooks (`crm-webhooks`), and the switcher and screens (`crm-ui-v13`).
+Workspace invitations (`crm-isolation`), tokens and integration credentials (`crm-api-v1`), webhooks (`crm-webhooks`), and the switcher and screens (`crm-ui-v13`).
