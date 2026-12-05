@@ -98,6 +98,20 @@ func (m *module) invitationRoutes(app *warp.App) {
 	warp.Post(app, "/workspaces/{id}/transfer", m.transfer, warp.Name("transfer"), warp.Status(200), in)
 }
 
+// authority is the caller's access to change the invitations or members of
+// workspace ws, giving or taking role (none when ""): an administrator or an
+// owner, and an owner for a role above member. Call it inside the change's
+// transaction, which SQLite begins IMMEDIATE, so the role it reads is the
+// one in force when the change commits: a demotion or a transfer committed
+// before is seen, and none can commit between the check and the write.
+func (m *module) authority(ctx context.Context, ws int64, role string) (Access, error) {
+	a, err := needIn(ctx, m.db, user(ctx), ws, "administrator")
+	if err != nil {
+		return a, err
+	}
+	return a, mayGive(a.Role, role)
+}
+
 // hashOf is the hash a token is kept as.
 func hashOf(token string) string {
 	sum := sha256.Sum256([]byte(token))
@@ -157,12 +171,8 @@ func (m *module) listInvitations(ctx context.Context, in data.ID) ([]WorkspaceIn
 }
 
 func (m *module) invite(ctx context.Context, in inviteInput) (WorkspaceInvitation, error) {
-	a, err := needIn(ctx, m.db, user(ctx), in.ID, "administrator")
-	if err != nil {
-		return WorkspaceInvitation{}, err
-	}
-	if err := mayGive(a.Role, in.Role); err != nil {
-		return WorkspaceInvitation{}, err
+	if beforeWrite != nil {
+		beforeWrite()
 	}
 	email := normal(in.Email)
 	raw := make([]byte, 32)
@@ -172,7 +182,12 @@ func (m *module) invite(ctx context.Context, in inviteInput) (WorkspaceInvitatio
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	var r invitationRow
 	var workspace string
-	err = m.db.Tx(ctx, func(ctx context.Context) error {
+	var a Access
+	err := m.db.Tx(ctx, func(ctx context.Context) error {
+		var err error
+		if a, err = m.authority(ctx, in.ID, in.Role); err != nil {
+			return err
+		}
 		var n int
 		if err := m.db.QueryRow(ctx, `SELECT COUNT(*) FROM memberships ms JOIN users u ON u.id = ms.user_id WHERE ms.workspace_id = ? AND LOWER(u.email) = ?`, in.ID, email).Scan(&n); err != nil {
 			return err
@@ -209,16 +224,18 @@ func (m *module) invite(ctx context.Context, in inviteInput) (WorkspaceInvitatio
 }
 
 func (m *module) revoke(ctx context.Context, in invitationID) (warp.None, error) {
-	a, err := needIn(ctx, m.db, user(ctx), in.ID, "administrator")
-	if err != nil {
-		return warp.None{}, err
+	if beforeWrite != nil {
+		beforeWrite()
 	}
-	err = m.db.Tx(ctx, func(ctx context.Context) error {
+	err := m.db.Tx(ctx, func(ctx context.Context) error {
+		if _, err := m.authority(ctx, in.ID, ""); err != nil {
+			return err
+		}
 		r, err := m.invitations.Get(ctx, in.InvitationID)
 		if err != nil || r.WorkspaceID != in.ID {
 			return warp.NotFound(fmt.Sprintf("No invitation of this workspace has id %d.", in.InvitationID))
 		}
-		if err := mayGive(a.Role, r.Role); err != nil {
+		if _, err := m.authority(ctx, in.ID, r.Role); err != nil {
 			return err
 		}
 		_, err = m.db.Exec(ctx, `UPDATE workspace_invitations SET revoked_at = ?, updated_at = ? WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL`,

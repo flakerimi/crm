@@ -254,15 +254,14 @@ func mayGive(actor, role string) error {
 }
 
 func (m *module) addMember(ctx context.Context, in addInput) (Member, error) {
-	a, err := needIn(ctx, m.db, user(ctx), in.ID, "administrator")
-	if err != nil {
-		return Member{}, err
+	if beforeWrite != nil {
+		beforeWrite()
 	}
-	if err := mayGive(a.Role, in.Role); err != nil {
-		return Member{}, err
+	if _, err := needIn(ctx, m.db, user(ctx), in.ID, "administrator"); err != nil {
+		return Member{}, err // a non-member learns nothing of the address
 	}
 	var target int64
-	err = m.db.QueryRow(ctx, `SELECT id FROM users WHERE LOWER(email) = LOWER(?)`, strings.TrimSpace(in.Email)).Scan(&target)
+	err := m.db.QueryRow(ctx, `SELECT id FROM users WHERE LOWER(email) = LOWER(?)`, strings.TrimSpace(in.Email)).Scan(&target)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Member{}, warp.Invalid(map[string]string{"email": "This address has no account yet; invite it first."})
 	}
@@ -270,6 +269,9 @@ func (m *module) addMember(ctx context.Context, in addInput) (Member, error) {
 		return Member{}, err
 	}
 	err = m.db.Tx(ctx, func(ctx context.Context) error {
+		if _, err := m.authority(ctx, in.ID, in.Role); err != nil {
+			return err
+		}
 		if have, err := roleIn(ctx, m.db, in.ID, target); err != nil {
 			return err
 		} else if have != "" {
@@ -307,11 +309,14 @@ func (m *module) lastOwner(ctx context.Context, ws int64, had string) error {
 }
 
 func (m *module) updateMember(ctx context.Context, in roleInput) (Member, error) {
-	a, err := needIn(ctx, m.db, user(ctx), in.ID, "administrator")
-	if err != nil {
-		return Member{}, err
+	if beforeWrite != nil {
+		beforeWrite()
 	}
-	err = m.db.Tx(ctx, func(ctx context.Context) error {
+	err := m.db.Tx(ctx, func(ctx context.Context) error {
+		a, err := m.authority(ctx, in.ID, in.Role)
+		if err != nil {
+			return err
+		}
 		t, err := m.memberOf(ctx, in.ID, in.UserID)
 		if err != nil {
 			return err
@@ -320,9 +325,6 @@ func (m *module) updateMember(ctx context.Context, in roleInput) (Member, error)
 			return warp.Conflict("No one changes their own role.")
 		}
 		if err := mayGive(a.Role, t.Role); err != nil {
-			return err
-		}
-		if err := mayGive(a.Role, in.Role); err != nil {
 			return err
 		}
 		if in.Role != "owner" {
@@ -340,11 +342,14 @@ func (m *module) updateMember(ctx context.Context, in roleInput) (Member, error)
 }
 
 func (m *module) removeMember(ctx context.Context, in memberInput) (warp.None, error) {
-	a, err := needIn(ctx, m.db, user(ctx), in.ID, "administrator")
-	if err != nil {
-		return warp.None{}, err
+	if beforeWrite != nil {
+		beforeWrite()
 	}
-	err = m.db.Tx(ctx, func(ctx context.Context) error {
+	err := m.db.Tx(ctx, func(ctx context.Context) error {
+		a, err := m.authority(ctx, in.ID, "")
+		if err != nil {
+			return err
+		}
 		t, err := m.memberOf(ctx, in.ID, in.UserID)
 		if err != nil {
 			return err
@@ -366,6 +371,10 @@ func (m *module) removeMember(ctx context.Context, in memberInput) (warp.None, e
 	})
 	return warp.None{}, err
 }
+
+// beforeWrite, when a test sets it, runs before a change of invitations or
+// members opens its transaction (export_test.go).
+var beforeWrite func()
 
 // storedTime is how the store writes a time, so a row written here reads back.
 const storedTime = "2006-01-02T15:04:05.000000000Z"
