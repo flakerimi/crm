@@ -13,12 +13,14 @@ import (
 	"github.com/flakerimi/weft/warp/data"
 )
 
-// caller is who a request acts for: a person, signed in with a session or
-// a user token, or a workspace's integration credential (docs/api-v1.md).
+// caller is who a request acts for: a person, signed in with a session, a
+// user token or a Warp API key, or a workspace's integration credential
+// (docs/api-v1.md).
 type caller struct {
 	user  auth.User      // the person; zero for a credential
 	token *tokenRow      // the user token the person sent, if any
 	cred  *credentialRow // the integration credential, if one was sent
+	key   bool           // the person came with a Warp API key, not a session
 }
 
 type callerKey struct{}
@@ -37,6 +39,15 @@ const (
 	signedInOnly  = "Do this signed in, not with a token."
 )
 
+// warpKey reports whether Warp reads r as an API key: it does whenever the
+// Authorization scheme is Bearer, in any case, and then never reads the
+// session cookie (auth.Can).
+func warpKey(r *http.Request) bool {
+	h := r.Header.Get("Authorization")
+	const s = "Bearer"
+	return len(h) >= len(s) && strings.EqualFold(h[:len(s)], s) && (len(h) == len(s) || h[len(s)] == ' ')
+}
+
 // bearerOf is the token of an Authorization: Bearer header, or "".
 func bearerOf(r *http.Request) string {
 	h := r.Header.Get("Authorization")
@@ -49,7 +60,8 @@ func bearerOf(r *http.Request) string {
 // resolve reads the caller of r: a user token or a credential of the CRM's
 // own, each looked up by its hash and refused (401) when unknown, revoked or
 // expired, and a user token also when its account is gone; anything else is
-// Warp's to decide, with permission perm.
+// Warp's to decide, with permission perm, and a person Warp let in with a
+// Bearer header came with a Warp API key, never a session.
 func resolve(ctx context.Context, db *data.DB, r *http.Request, perm string) (caller, error) {
 	b := bearerOf(r)
 	switch {
@@ -78,7 +90,7 @@ func resolve(ctx context.Context, db *data.DB, r *http.Request, perm string) (ca
 	if err != nil {
 		return caller{}, err
 	}
-	return caller{user: u}, nil
+	return caller{user: u, key: warpKey(r)}, nil
 }
 
 // alive reports whether a token or credential that ends at expires and was
@@ -127,10 +139,13 @@ func callerOf(ctx context.Context) caller {
 // user is the person a request acts for.
 func user(ctx context.Context) auth.User { return callerOf(ctx).user }
 
-// signedIn refuses a request made with a token or a credential: the routes
-// that change a workspace, its people or its credentials take a session.
+// signedIn refuses a request made with a user token, a credential or a Warp
+// API key: the routes that change a workspace, its people, its credentials
+// or tokens, and those that list invitations, credentials and tokens, take a
+// session, so nothing made for a program mints another or reaches past its
+// own limits.
 func signedIn(ctx context.Context) error {
-	if c := callerOf(ctx); c.token != nil || c.cred != nil {
+	if c := callerOf(ctx); c.token != nil || c.cred != nil || c.key {
 		return warp.Forbidden(signedInOnly)
 	}
 	return nil

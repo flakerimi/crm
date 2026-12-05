@@ -39,12 +39,19 @@ The account's app role (Warp's) plays no part, so a person invited into a worksp
 - A revoked or expired token, or one of an account removed, is 401 `This token is not valid.`, at once.
 - A token reaches the four resources, stats, live, `current_token` and `end_token`, and three workspace routes that read: `list`, `current` and `members`. Everything else needs the session, and through a token is 403 `Do this signed in, not with a token.`: every change of a workspace, its members, invitations, credentials or tokens, accepting an invitation, `select` (a phone names the workspace of each request, and keeps no preference on the account), and listing invitations, credentials or tokens. `/api/v1/auth` knows no such token (401).
 - `end_token` is the one change a token makes, and every token may make it, `read` ones too: a device can always sign itself out.
+- `tokens` answers every token of the person, newest first, however many there are.
 
 The phone signs in in three calls (`docs/examples/mobile-sign-in.sh`):
 
 1. `POST /api/v1/auth/login` with `{email, password}`, which answers the account and a session cookie;
 2. `POST /api/v1/tokens` with that cookie and `{name, access, days}`, which answers the token once, in `secret`;
 3. `POST /api/v1/auth/logout` with the cookie; from then on the phone sends the token alone, and signs out with `end_token`.
+
+### Warp's API keys
+
+When the app runs with `API_KEYS=on`, Warp's own keys (`wk_…`, made at `/api/auth/keys`) act as their person, the role the lower of the key's and the person's app role.
+A key is not a session: Warp reads any `Authorization: Bearer` as a key and never as a cookie, and the CRM does the same, so a key is refused at every route the session alone may use, 403 `Do this signed in, not with a token.`, as a user token is, even when a session cookie is sent beside it.
+A key therefore makes no user token and no credential, and cannot reach past its own role through one.
 
 ### A program: an integration credential
 

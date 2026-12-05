@@ -156,15 +156,20 @@ func (m *module) listTokens(ctx context.Context, _ warp.None) ([]Token, error) {
 	if err := signedIn(ctx); err != nil {
 		return out, err
 	}
-	l, err := m.tokens.List(ctx, data.Query{Filter: map[string]string{"user_id": fmt.Sprint(user(ctx).ID)}, Sort: "-id", PerPage: 100})
-	if err != nil {
-		return out, err
-	}
+	// Every token, page by page: the store gives at most 100 at a time.
 	now := m.db.Now()
-	for _, r := range l.Items {
-		out = append(out, r.view(now))
+	for page := 1; ; page++ {
+		l, err := m.tokens.List(ctx, data.Query{Filter: map[string]string{"user_id": fmt.Sprint(user(ctx).ID)}, Sort: "-id", Page: page, PerPage: 100})
+		if err != nil {
+			return out, err
+		}
+		for _, r := range l.Items {
+			out = append(out, r.view(now))
+		}
+		if len(l.Items) == 0 || len(out) >= l.Total {
+			return out, nil
+		}
 	}
-	return out, nil
 }
 
 func (m *module) createToken(ctx context.Context, in newTokenInput) (NewToken, error) {

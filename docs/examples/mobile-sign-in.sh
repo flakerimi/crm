@@ -9,10 +9,20 @@ set -euo pipefail
 jar=$(mktemp)
 trap 'rm -f "$jar"' EXIT
 json() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p"; }
+# str is $1 as a JSON string: backslashes, quotes, newlines, returns and
+# tabs escaped, so a password is sent as it is typed.
+str() {
+  local s=${1//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\t'/\\t}
+  printf '"%s"' "$s"
+}
 
 # 1. Sign in: a session cookie in the jar.
 curl -sf -c "$jar" -H "Origin: $CRM_URL" -H 'Content-Type: application/json' \
-  -d "{\"email\":\"$CRM_EMAIL\",\"password\":\"$CRM_PASSWORD\"}" \
+  -d "{\"email\":$(str "$CRM_EMAIL"),\"password\":$(str "$CRM_PASSWORD")}" \
   "$CRM_URL/api/v1/auth/login" >/dev/null
 
 # 2. A token for this device: full, or read for one that only reads.
