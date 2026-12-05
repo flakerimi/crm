@@ -69,12 +69,12 @@ An invitation brings one address into one workspace with one role. It is made by
 | `revoke_invitation` | `DELETE /api/workspaces/{id}/invitations/{invitation_id}` | | 204 | administrator (one for viewer or member), owner (any) |
 | `invitation` | `POST /api/workspaces/invitation` | `{token}` | `InvitationView` (`workspace`, `email`, `role`, `has_account`) | anyone holding the token |
 | `accept` | `POST /api/workspaces/invitation/accept` | `{token}` | `View` of the workspace joined | the signed-in account whose email is the invitation's |
-| `accept_new` | `POST /api/workspaces/invitation/join` | `{token, password, name}` | 201 `View`, and the account signed in | anyone holding the token of an address with no account yet |
+| `accept_new` | `POST /api/workspaces/invitation/join` | `{token, password, name}` | 201 `View` | anyone holding the token of an address with no account yet |
 
 - Inviting an address that is a member already, or that has a pending invitation to the workspace, is 409; revoke the pending one to send another.
 - A token that does not exist, was used, was revoked or has expired is answered alike, 404 `This invitation link does not work any more; ask for a new one.`, so a token says nothing about a workspace it is not for.
 - `accept` by an account whose email is not the invitation's is 403 `This invitation is for another address.`; `accept_new` for an address that has an account is 409 `This address has an account; sign in and accept.`.
-- `accept_new` makes the account with the app-wide role `viewer` (which grants no workspace) and the membership in one transaction, and signs it in.
+- `accept_new` makes the account with the app-wide role `viewer` (which grants no workspace) and the membership in one transaction; the page then signs in with `POST /api/auth/login` and the password just chosen (Warp gives a module no way to start a session itself).
 - Accepting or revoking an invitation that another request accepted or revoked first is answered as a link that does not work (404) or 204, never twice a membership.
 - The page at `/invitation` (row `crm-ui-v13`) reads the token from the address's `#`, asks `invitation` what it is, and offers `accept` (signed in as that address), sign in, or `accept_new`.
 
