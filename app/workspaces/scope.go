@@ -60,6 +60,34 @@ func stripPrefix(next http.Handler) http.Handler {
 	})
 }
 
+// memberGate lets a request with /w/<id> in front through only for a member
+// of <id>: a request with no session is a 401 and one of another account a
+// 403, whatever the route, so /w/<id>/api/auth/* is an account's own routes
+// for a member alone (#232). The route's own guard then decides as it does
+// unprefixed: a workspace role grants nothing more. Signing out is let
+// through, so a removed member's tab can still end its session; unprefixed
+// routes are untouched, for signing in and recovery. It runs inside auth's
+// own wrap, which auth.Check needs.
+func (m *module) memberGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, ok := r.Context().Value(prefixKey{}).(int64)
+		if !ok || r.Method == http.MethodPost && (r.URL.Path == "/api/auth/logout" || r.URL.Path == "/api/auth/logout/everywhere") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		u, err := auth.Check(r, "workspaces:read")
+		if err != nil {
+			warp.WriteError(w, r, err)
+			return
+		}
+		if _, err := needIn(r.Context(), m.db, u, ws, "viewer"); err != nil {
+			warp.WriteError(w, r, err)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // named is the workspace a request names, by its prefix or its header; 0 when
 // it names none.
 func named(ctx context.Context, r *http.Request) (int64, error) {

@@ -70,6 +70,7 @@ func (m *module) Register(app *warp.App) error {
 	m.memberships = data.NewStore[Membership](m.db, "memberships")
 	m.choices = data.NewStore[Choice](m.db, "workspace_choices")
 	app.WrapAll(stripPrefix)
+	app.Wrap(m.memberGate)
 
 	in := auth.Can("workspaces:read")
 	warp.Get(app, "/workspaces", m.list, warp.Name("list"), in)

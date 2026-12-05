@@ -3,10 +3,12 @@
 // reads it once and points every call of the client at it with
 // setBase('/w/<id>'), and AppFrame draws a page's content only after that,
 // so no call goes out unscoped. useWorkspaceLive reads the workspace's
-// stream, the one the server keeps per workspace in place of /api/live.
+// stream, the one the server keeps per workspace in place of /api/live
+// (live-stream.ts).
 import { onMounted, onScopeDispose, ref } from 'vue'
 import { sessionEnded } from '@weft/ui'
 import { api, ApiError, setBase, type View } from './.weft-types/api.ts'
+import { connectWorkspaceLive, type StreamLike } from './live-stream.ts'
 
 /** The workspace the tab shows, once known. */
 export const workspace = ref<View | null>(null)
@@ -34,27 +36,19 @@ export function openWorkspace(): Promise<View | null> {
   return opening
 }
 
-/** Calls on after each change to one of resources in the tab's workspace. */
+/** Calls on as the tab's data must be read again: after each change to one of resources in the tab's workspace, and on every connect of the stream, which does not replay what a tab missed while away. */
 export function useWorkspaceLive(resources: string[], on: () => void): void {
-  let source: EventSource | null = null
+  let stop: (() => void) | null = null
   let gone = false
   onMounted(async () => {
     const v = await openWorkspace()
     if (!v || gone) return
     // The live stream is the one call the typed client cannot make: it is
     // a server-sent event stream, which only EventSource reads.
-    source = new EventSource(`/api/workspaces/live?workspace=${encodeURIComponent(String(v.id))}`)
-    source.addEventListener('change', (ev) => {
-      try {
-        const c = JSON.parse((ev as MessageEvent<string>).data) as { workspace_id: number; resource: string }
-        if (c.workspace_id === v.id && resources.includes(c.resource)) on()
-      } catch {
-        // not a change this tab reads
-      }
-    })
+    stop = connectWorkspaceLive((url) => new EventSource(url) as unknown as StreamLike, v.id, resources, on)
   })
   onScopeDispose(() => {
     gone = true
-    source?.close()
+    stop?.()
   })
 }
