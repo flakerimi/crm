@@ -175,6 +175,11 @@ func Need(ctx context.Context, db *data.DB, role, perm string) (Access, error) {
 	if c.token != nil && c.token.Access == "read" && rank(role) > rank("viewer") {
 		return a, warp.Forbidden(readOnly)
 	}
+	// Warp gave a key's person the lower of the key's role and the app
+	// role; that caps the action too, as the workspace role does.
+	if c.key && rank(c.user.Role) < rank(role) {
+		return a, warp.Forbidden(keyCannot)
+	}
 	return a, nil
 }
 

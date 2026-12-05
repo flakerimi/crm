@@ -37,6 +37,7 @@ const (
 	credCannot    = "This credential cannot do that."
 	readOnly      = "This token reads only."
 	signedInOnly  = "Do this signed in, not with a token."
+	keyCannot     = "This key's role does not allow this."
 )
 
 // warpKey reports whether Warp reads r as an API key: it does whenever the

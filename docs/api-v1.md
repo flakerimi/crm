@@ -50,6 +50,7 @@ The phone signs in in three calls (`docs/examples/mobile-sign-in.sh`):
 ### Warp's API keys
 
 When the app runs with `API_KEYS=on`, Warp's own keys (`wk_…`, made at `/api/auth/keys`) act as their person, the role the lower of the key's and the person's app role.
+In a workspace, each action needs its role (the table of the four resources) both of the person's membership and of that capped role: a `viewer` key of an administrator reads, and every create, update or delete through it is 403 `This key's role does not allow this.`.
 A key is not a session: Warp reads any `Authorization: Bearer` as a key and never as a cookie, and the CRM does the same, so a key is refused at every route the session alone may use, 403 `Do this signed in, not with a token.`, as a user token is, even when a session cookie is sent beside it.
 A key therefore makes no user token and no credential, and cannot reach past its own role through one.
 
