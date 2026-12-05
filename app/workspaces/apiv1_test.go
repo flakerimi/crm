@@ -22,6 +22,7 @@ import (
 	"github.com/flakerimi/weft/warp/data"
 	"github.com/flakerimi/weft/warp/warptest"
 
+	"crm/app"
 	"crm/app/deals"
 	"crm/app/workspaces"
 )
@@ -497,7 +498,10 @@ func TestV1ExamplesRun(t *testing.T) {
 		return string(out)
 	}
 
-	out := run("mobile-sign-in.sh", "CRM_EMAIL=sam@example.com", "CRM_PASSWORD="+authtest.Password, "CRM_WORKSPACE="+id(a.ID))
+	// A password with a quote, a backslash and a space signs in as typed.
+	const odd = `say "hi" \ then go`
+	signIn(c, "sam@example.com").Post("/api/auth/password/change", map[string]any{"current": authtest.Password, "password": odd}).Want(http.StatusNoContent)
+	out := run("mobile-sign-in.sh", "CRM_EMAIL=sam@example.com", "CRM_PASSWORD="+odd, "CRM_WORKSPACE="+id(a.ID))
 	token, rest, _ := strings.Cut(out, "\n")
 	if !strings.HasPrefix(token, "crmu_") || !strings.Contains(rest, `"total":3`) {
 		t.Errorf("mobile-sign-in.sh printed %q", out)
@@ -562,4 +566,77 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// A Warp API key (API_KEYS=on) is not a session: it acts as its person, its
+// role capped, but every session-only route refuses it as it refuses a user
+// token, and it cannot make a user token or a credential to escape its cap.
+func TestV1WarpKeysAreNotSessions(t *testing.T) {
+	c := warptest.New(t, map[string]string{
+		"DB_DRIVER":        "sqlite",
+		"DB_URL":           "file:" + filepath.Join(t.TempDir(), "data", "test.db"),
+		"AUTH_SECRET":      "a secret for tests that is long enough to sign",
+		"AUTH_OWNER_EMAIL": "owner@example.com",
+		"API_KEYS":         "on",
+	}, app.Modules()...)
+	a := owned(t, c)
+	var key struct {
+		Secret string `json:"secret"`
+	}
+	c.Post("/api/auth/keys", map[string]any{"name": "Script", "role": "owner"}).Want(http.StatusCreated).JSON(&key)
+	if key.Secret == "" {
+		t.Fatal("no key was made")
+	}
+	ws := "/api/v1/workspaces/" + id(a.ID)
+	bearer(c, "GET", "/api/v1/workspaces", key.Secret, 0, nil).Want(http.StatusOK)
+	for _, r := range []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", "/api/v1/tokens", nil},
+		{"POST", "/api/v1/tokens", map[string]any{"name": "Escape", "access": "full"}},
+		{"DELETE", "/api/v1/tokens/1", nil},
+		{"POST", "/api/v1/workspaces", map[string]any{"name": "Another"}},
+		{"POST", ws + "/select", nil},
+		{"PATCH", ws, map[string]any{"name": "Renamed"}},
+		{"POST", ws + "/members", map[string]any{"email": "x@example.com", "role": "viewer"}},
+		{"GET", ws + "/invitations", nil},
+		{"POST", ws + "/invitations", map[string]any{"email": "x@example.com", "role": "viewer"}},
+		{"GET", ws + "/credentials", nil},
+		{"POST", ws + "/credentials", map[string]any{"name": "Escape", "actions": []string{"deals:read"}}},
+		{"DELETE", ws + "/credentials/1", nil},
+		{"POST", ws + "/transfer", map[string]any{"user_id": 1}},
+	} {
+		got := bearer(c, r.method, r.path, key.Secret, 0, r.body)
+		if got.Status != http.StatusForbidden {
+			t.Errorf("%s %s with a Warp key answered %d, wanted 403: %s", r.method, r.path, got.Status, got.Body)
+			continue
+		}
+		wantMessage(t, got, http.StatusForbidden, "Do this signed in, not with a token.")
+	}
+	// A key is the request's identity even beside the owner's session cookie.
+	both := httptest.NewRequest("POST", "http://warptest.local/api/v1/tokens", strings.NewReader(`{"name":"Escape","access":"full"}`))
+	both.Header.Set("Origin", "http://warptest.local")
+	both.Header.Set("Content-Type", "application/json")
+	both.Header.Set("Authorization", "Bearer "+key.Secret)
+	wantMessage(t, c.Do(both), http.StatusForbidden, "Do this signed in, not with a token.")
+	c.Get("/api/v1/tokens").Want(http.StatusOK)
+}
+
+// tokens lists every token of its person, not only the newest page.
+func TestV1TokenListIsWhole(t *testing.T) {
+	c := start(t)
+	owned(t, c)
+	first := newToken(t, c, "Oldest phone", "read")
+	for i := range 104 {
+		newToken(t, c, fmt.Sprintf("Phone %d", i), "full")
+	}
+	var list []workspaces.Token
+	c.Get("/api/v1/tokens").Want(http.StatusOK).JSON(&list)
+	if len(list) != 105 {
+		t.Fatalf("tokens listed %d of 105", len(list))
+	}
+	if list[0].Name != "Phone 103" || list[104].ID != first.ID {
+		t.Errorf("tokens are not newest first down to the oldest: first %q, last id %d", list[0].Name, list[104].ID)
+	}
 }
