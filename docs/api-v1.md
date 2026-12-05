@@ -19,23 +19,35 @@ A caller is one of two kinds, sent as `Authorization: Bearer <token>`.
 
 ### A person: a user token (the phone app)
 
-A user token is Warp's API key: `wk_<id>_<secret>`.
-It acts as its person, and only as far as that person may act now: the lower of the token's role and the person's app role, and in a workspace the person's current role there.
-A role changed or a membership removed counts on the token's next request, and an account removed ends every token it has.
-It reaches the four resources, stats, live and the workspace routes that read (`list`, `current`, `members`), never the account's sessions, password, invitations, other tokens, or a change of members.
+A user token is `crmu_<secret>`, the secret 32 random bytes in base64url, kept only as its SHA-256.
+It acts as its person, as far as two things allow, each read on every request:
+
+- **the person's membership**: in each workspace, the role the person has there now (`docs/workspaces.md`); a role changed or a membership removed counts on the token's next request, and an account removed ends its tokens;
+- **the token's own access**, chosen when it is made: `full`, which adds nothing to the membership, or `read`, which reads only: every create, update or delete through it is 403 `This token reads only.`, whatever the person's role.
+
+The account's app role (Warp's) plays no part, so a person invited into a workspace, whose app role is `viewer`, does with a `full` token whatever the role in that workspace allows.
+
+| Name | Route | Takes | Answers | Who |
+| --- | --- | --- | --- | --- |
+| `tokens` | `GET /api/v1/tokens` | | `[]Token`, newest first | the person, signed in |
+| `create_token` | `POST /api/v1/tokens` | `{name, access, days}` | 201 `NewToken`: the `Token` and, once, `secret` | the person, signed in |
+| `revoke_token` | `DELETE /api/v1/tokens/{token_id}` | | 204 | the person, signed in |
+| `current_token` | `GET /api/v1/tokens/current` | | `{token: Token, user: {id, email, name}}` | the token |
+| `end_token` | `DELETE /api/v1/tokens/current` | | 204: the token ends (the phone's sign-out) | the token |
+
+- `Token` is `{id, name, prefix, access, created_at, expires_at, seen_at, revoked_at, state}`, `state` one of `active`, `revoked`, `expired`; `name` is 1 to 60 characters (the device), `access` is `full` or `read`, `days` is 1 to 365, 90 when 0.
+- A revoked or expired token, or one of an account removed, is 401 `This token is not valid.`, at once.
+- A token reaches the four resources, stats, live, `current_token` and `end_token`, and the workspace routes that read (`list`, `current`, `select`, `members`, `invitations`, `credentials`). Every change of a workspace, its members, invitations, credentials or tokens, and accepting an invitation, needs the session: through a token it is 403 `Do this signed in, not with a token.`. `/api/v1/auth` knows no such token (401).
 
 The phone signs in in three calls (`docs/examples/mobile-sign-in.sh`):
 
 1. `POST /api/v1/auth/login` with `{email, password}`, which answers the account and a session cookie;
-2. `POST /api/v1/auth/keys` with that cookie and `{name, role, days}` (`name` the device, `role` the person's app role or lower, `days` 1 to 365, 90 when 0), which answers the token once, in `secret`;
-3. `POST /api/v1/auth/logout` with the cookie; from then on the phone sends the token alone.
-
-`GET /api/v1/auth/keys` lists the person's tokens (never their secrets) and `DELETE /api/v1/auth/keys/{id}` revokes one, at once; both need the session, not a token, so a stolen token cannot keep itself alive.
-The app must run with `API_KEYS=on` (`.env`); with it off every token is refused (401).
+2. `POST /api/v1/tokens` with that cookie and `{name, access, days}`, which answers the token once, in `secret`;
+3. `POST /api/v1/auth/logout` with the cookie; from then on the phone sends the token alone, and signs out with `end_token`.
 
 ### A program: an integration credential
 
-An integration credential is the workspace's, not a person's: `crm_<id>_<secret>`, the secret 32 random bytes in base64url, kept as its SHA-256.
+An integration credential is the workspace's, not a person's: `crmi_<secret>`, the secret 32 random bytes in base64url, kept only as its SHA-256.
 It reaches only the workspace it was made in, only the actions it was given, and only the four resources (with stats and live for those it may read).
 It is made, listed and revoked by an administrator or owner of the workspace, signed in with a session (not with a token):
 
@@ -45,14 +57,14 @@ It is made, listed and revoked by an administrator or owner of the workspace, si
 | `create_credential` | `POST /api/v1/workspaces/{id}/credentials` | `{name, actions, days}` | 201 `NewCredential`: the `Credential` and, once, `secret` |
 | `revoke_credential` | `DELETE /api/v1/workspaces/{id}/credentials/{credential_id}` | | 204 |
 
-- `Credential` is `{id, name, prefix, actions, created_by, created_at, expires_at, seen_at, revoked_by, revoked_at, state}`: `prefix` is `crm_<id>_` and the secret's first 4 characters, `created_by` and `revoked_by` are email addresses, and `state` is `active`, `revoked` or `expired`.
+- `Credential` is `{id, name, prefix, actions, created_by, created_at, expires_at, seen_at, revoked_by, revoked_at, state}`: `prefix` is the token's first 12 characters, to tell credentials apart, `created_by` and `revoked_by` are email addresses, and `state` is `active`, `revoked` or `expired`.
 - `actions` is a list of `<resource>:<action>`, the resource one of `companies`, `contacts`, `deals`, `activities` and the action one of `read`, `create`, `update`, `delete`; at least one, each at most once. `deals:read` also reads the deals' stats.
 - `name` is 1 to 60 characters; `days` is 1 to 365, 90 when 0.
 - A revoked or expired credential is refused at once, and stays in the list, with who revoked it and when, for the record; revoking one twice is 204.
 - A credential's secret is in no answer but `create_credential`'s, and in no log.
 
 A credential acts in its own workspace: the request needs no `X-Workspace` and no `/w/<id>`, and one naming another workspace is 403.
-An action it was not given is 403 `This credential cannot do that.`; a route outside the four resources, stats and live is 403 too.
+An action it was not given is 403 `This credential cannot do that.`; any route outside the four resources, stats and live refuses it, 401.
 An unknown, revoked or expired credential is 401 `This credential is not valid.`.
 
 ## Choosing a workspace
@@ -127,7 +139,7 @@ Every error answers one shape, with its status:
 ## Live changes
 
 `GET /api/v1/workspaces/live?workspace=<id>` streams the workspace's changes as server-sent events (`docs/workspaces.md`, Live changes): `event: ready` on each connect, then `event: change` with `{workspace_id, resource, action, id}`.
-A credential streams its own workspace (`?workspace=` may be left out) and only the resources it may read; a user token, the workspaces the person belongs to.
+A credential streams its own workspace (`?workspace=` may be left out) and only the changes of resources it may read; a user token, the workspaces the person belongs to. At each heartbeat (25 seconds) the stream checks its caller again: a credential or token revoked or expired, or a membership removed, ends it.
 There is no replay: read the data again on every `ready`. Durable, signed deliveries to an address of your own are row `crm-webhooks`'s, which will add an example beside `subscribe-deals.sh`.
 
 ## Examples
