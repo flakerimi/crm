@@ -48,8 +48,8 @@ func TestStory(t *testing.T) {
 	authtest.Owner(t, c)
 
 	var first, second companies.Company
-	c.Post("/api/companies", map[string]any{"name": "alpha", "domain": "https://example.com/alpha", "industry": "alpha", "phone": "alpha", "address": "alpha"}).Want(http.StatusCreated).JSON(&first)
-	c.Post("/api/companies", map[string]any{"name": "bravo", "domain": "https://example.com/bravo", "industry": "bravo", "phone": "bravo", "address": "bravo"}).Want(http.StatusCreated).JSON(&second)
+	c.Post("/w/1/api/companies", map[string]any{"name": "alpha", "domain": "https://example.com/alpha", "industry": "alpha", "phone": "alpha", "address": "alpha"}).Want(http.StatusCreated).JSON(&first)
+	c.Post("/w/1/api/companies", map[string]any{"name": "bravo", "domain": "https://example.com/bravo", "industry": "bravo", "phone": "bravo", "address": "bravo"}).Want(http.StatusCreated).JSON(&second)
 	if first.ID == 0 || second.ID == 0 || first.ID == second.ID || first.CreatedAt.IsZero() {
 		t.Fatalf("POST answered %+v and %+v", first, second)
 	}
@@ -63,7 +63,7 @@ func TestStory(t *testing.T) {
 		{"?q=bravo&sort=id", []int64{second.ID}},
 	} {
 		var l data.List[companies.Company]
-		c.Get("/api/companies" + tc.query).Want(http.StatusOK).JSON(&l)
+		c.Get("/w/1/api/companies" + tc.query).Want(http.StatusOK).JSON(&l)
 		if got := idsOf(l); !slices.Equal(got, tc.want) || l.Total != len(tc.want) {
 			t.Errorf("GET /api/companies%s = %v of %d, want %v", tc.query, got, l.Total, tc.want)
 		}
@@ -71,20 +71,20 @@ func TestStory(t *testing.T) {
 
 	// Only name changes.
 	var changed companies.Company
-	c.Patch("/api/companies/"+idOf(first), map[string]any{"name": "charlie"}).Want(http.StatusOK).JSON(&changed)
+	c.Patch("/w/1/api/companies/"+idOf(first), map[string]any{"name": "charlie"}).Want(http.StatusOK).JSON(&changed)
 	if changed.Name != "charlie" || changed.ID != first.ID || !changed.CreatedAt.Equal(first.CreatedAt) {
 		t.Errorf("PATCH name answered %+v", changed)
 	}
 	var shown companies.Company
-	c.Get("/api/companies/" + idOf(first)).Want(http.StatusOK).JSON(&shown)
+	c.Get("/w/1/api/companies/" + idOf(first)).Want(http.StatusOK).JSON(&shown)
 	if shown.Name != "charlie" {
 		t.Errorf("GET after the PATCH = %+v", shown)
 	}
 
-	c.Delete("/api/companies/" + idOf(second)).Want(http.StatusNoContent)
-	c.Get("/api/companies/" + idOf(second)).Want(http.StatusNotFound)
+	c.Delete("/w/1/api/companies/" + idOf(second)).Want(http.StatusNoContent)
+	c.Get("/w/1/api/companies/" + idOf(second)).Want(http.StatusNotFound)
 	var left data.List[companies.Company]
-	c.Get("/api/companies").Want(http.StatusOK).JSON(&left)
+	c.Get("/w/1/api/companies").Want(http.StatusOK).JSON(&left)
 	if got := idsOf(left); !slices.Equal(got, []int64{first.ID}) {
 		t.Errorf("after the DELETE the list is %v, want only %d", got, first.ID)
 	}
@@ -92,11 +92,11 @@ func TestStory(t *testing.T) {
 	// No session: every route is refused.
 	anon := c.Fork()
 	for name, r := range map[string]*warptest.Response{
-		"list":   anon.Get("/api/companies"),
-		"show":   anon.Get("/api/companies/" + idOf(first)),
-		"create": anon.Post("/api/companies", map[string]any{"name": "bravo", "domain": "https://example.com/bravo", "industry": "bravo", "phone": "bravo", "address": "bravo"}),
-		"update": anon.Patch("/api/companies/"+idOf(first), map[string]any{"name": "alpha"}),
-		"remove": anon.Delete("/api/companies/" + idOf(first)),
+		"list":   anon.Get("/w/1/api/companies"),
+		"show":   anon.Get("/w/1/api/companies/" + idOf(first)),
+		"create": anon.Post("/w/1/api/companies", map[string]any{"name": "bravo", "domain": "https://example.com/bravo", "industry": "bravo", "phone": "bravo", "address": "bravo"}),
+		"update": anon.Patch("/w/1/api/companies/"+idOf(first), map[string]any{"name": "alpha"}),
+		"remove": anon.Delete("/w/1/api/companies/" + idOf(first)),
 	} {
 		if e := r.Want(http.StatusUnauthorized).Error(); e.Code != "unauthorized" {
 			t.Errorf("%s without a session: %+v", name, e)

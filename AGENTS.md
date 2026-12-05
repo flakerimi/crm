@@ -5,6 +5,10 @@ Go gets Warp from GitHub: `go.mod` requires `github.com/flakerimi/weft` at the t
 
 It is a CRM, made with `weft create --dashboard`: four resources as `weft scaffold` writes them, `companies`, `contacts` (each with an optional company), `deals` (a stage of lead, qualified, proposal, won or lost, with an optional company and contact) and `activities` (a note, call, email or meeting on an optional contact and deal). The front page draws the pipeline from `GET /api/deals/stats` with `web/components/PipelineOverview.vue`, read again as deals and activities change, and `/pipeline` is the deals as a board (`web/components/PipelineBoard.vue`). Every signed-in page is one island, its screen (`web/components/<Name>Screen.vue`), which draws `web/components/AppFrame.vue` (the sidebar, the search in `Launcher.vue` and the account menu in `SessionBar.vue`) and the page's content inside it, so the frame's toggle and narrow-screen menu work. `weft scaffold` does not do this: it writes a page with an island per table and no frame, so make a screen for each page it writes, put the table or view in it, and add the page to the sidebar and to `Launcher.vue`.
 
+## Workspaces
+
+Every record of the four resources belongs to one workspace, and each account has a role per workspace (viewer, member, administrator, owner); `docs/workspaces.md` is the contract and `app/workspaces` keeps it. A request names its workspace with `/w/<id>` in front of `/api` or the header `X-Workspace`; the server never guesses one. A resource of a workspace embeds `workspaces.In`, lists its relations in a `Links` method, and registers with `workspaces.Resource`, never `data.Resource`, whose routes and live topics are app-wide. `weft scaffold` writes `data.Resource`: change what it writes. In the web, `AppFrame` opens the tab on a workspace (`web/workspace.ts`, which calls `setBase('/w/<id>')`) before it draws a page's content, and `useWorkspaceLive` takes the place of `useLive` and `DataTable`'s `live`.
+
 ## Commands
 
 ```sh
@@ -33,7 +37,7 @@ Until the first `weft build`, `web/dist` holds only an empty marker (`weft creat
 | Path | What it is |
 | --- | --- |
 | `main.go`, `dist.go`, `dist_dev.go` | The server. `main.go` makes the `warp.App` and serves it; `dist.go` embeds `web/dist`; with `-tags dev`, as `weft dev` builds it, `dist_dev.go` embeds nothing |
-| `app/modules.go` | The one list of the app's modules: `middleware`, `data`, `mail`, `events`, `storage`, `auth`, `live`, `companies`, `contacts`, `deals`, `activities` |
+| `app/modules.go` | The one list of the app's modules: `middleware`, `data`, `mail`, `events`, `storage`, `auth`, `live`, `workspaces`, `companies`, `contacts`, `deals`, `activities` |
 | `app/<name>/routes.go` | One module: its routes, under `/api` |
 | `.env`, `.env.sample` | The settings: the port, the database, `AUTH_SECRET` and `AUTH_OWNER_EMAIL`, and the login's, mail's, middleware's, storage's and live's, commented with their defaults; `.env` is not committed, `.env.sample` is and says what each one is |
 | `eslint.config.js`, `.mcp.json` | Weft's lint rules for your editor and `weft check`, and the MCP server (`weft mcp`) a client such as Claude Code starts |

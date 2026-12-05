@@ -37,7 +37,7 @@ A request that names no workspace is answered 400 `Say which workspace: put /w/<
 The server never falls back to a remembered workspace, so a call sent before a switch acts, and answers, in the workspace it was sent for, and two tabs on two workspaces never mix.
 
 The account's current workspace (`POST /api/workspaces/{id}/select`, read with `GET /api/workspaces/current`) is only the preference a new tab opens with: the last one selected while the account is still a member of it, or else the lowest-id workspace it belongs to.
-The `/api/workspaces` routes take the prefix too and ignore it, except where they name a workspace in their own path.
+Every route under `/api` takes the prefix, so one `setBase` serves the whole client: the routes that do not act in a workspace (`/api/auth/*`, `/api/hello`, and the `/api/workspaces` routes, which name a workspace in their own path where they need one) ignore it and check nothing about it.
 
 ## Routes
 
@@ -75,21 +75,21 @@ Each record answers `workspace_id`, read-only. Each route acts in the request's 
 ## Live changes
 
 Warp's `/api/live` topics are app-wide, so the four resources declare none there, and `/api/live?topic=deals` answers 404.
-Instead `GET /api/workspaces/{id}/live` (no `/w/` prefix) streams workspace `id` only, to a member of it (403 otherwise), as server-sent events:
+Instead `GET /api/workspaces/live?workspace=<id>` (no `/w/` prefix; Warp streams only on a plain path) streams that workspace only, to a member of it (403 otherwise), as server-sent events:
 
 - `event: ready` first, then one event per committed change: `event: change`, `data: {"workspace_id":3,"resource":"deals","action":"updated","id":7}`, with `action` one of `created`, `updated`, `deleted`;
 - `: ping` every 25 seconds, when membership is checked again: a removed member's stream ends;
 - no replay: a client that reconnects reads its data again.
 
-**For `crm-ui-v13`:** a `useWorkspaceLive(id, resources, onChange)` composable over `EventSource('/api/workspaces/' + id + '/live')` takes the place of `useLive` and of `DataTable`'s `live`; on a change it refreshes what it shows. Switching workspace calls `setBase('/w/' + id)`, closes the stream, clears cached lists and search results, drops any answer that arrives for the workspace left, and opens a new stream.
+**For `crm-ui-v13`:** a `useWorkspaceLive(id, resources, onChange)` composable over `EventSource('/api/workspaces/live?workspace=' + id)` takes the place of `useLive` and of `DataTable`'s `live`; on a change it refreshes what it shows. Switching workspace calls `setBase('/w/' + id)`, closes the stream, clears cached lists and search results, drops any answer that arrives for the workspace left, and opens a new stream.
 Until the switcher lands, `AppFrame` opens on the account's current workspace (`web/workspace.ts`), so the pages keep working.
 
 ## The upgrade
 
 At start, before the app serves, the `workspaces` module:
 
-1. once, in one transaction that ends by writing the marker `workspaces-1` to the table `crm_migrations`: makes the workspace `Main` and gives every account that exists then a membership of it with its app-wide role; with the marker written, this step never runs again;
-2. at every start: puts every record of the four resources that has no workspace into the lowest-id workspace, keeping its id and relations (only records an older binary wrote have none).
+1. once, in one transaction that ends by writing the marker `workspaces-1` to the table `crm_migrations` with `Main`'s id: makes the workspace `Main` and gives every account that exists then a membership of it with its app-wide role; with the marker written, this step never runs again;
+2. at every start: puts every record of the four resources that has no workspace into `Main`, the workspace the marker names (never one guessed by id), keeping its id and relations (only records an older binary wrote have none).
 
 So a second start changes nothing; a member removed, or an account made, after the upgrade is never given `Main` by a restart.
 An account made later belongs to no workspace until it is added, with one exception: the app's first owner, made at setup on a new install, becomes the owner of `Main` when it is made while no workspace has any member.

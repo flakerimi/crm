@@ -56,13 +56,13 @@ func TestStory(t *testing.T) {
 	c := start(t)
 	authtest.Owner(t, c)
 	var seed_companies data.Ref
-	c.Post("/api/companies", map[string]any{"name": "alpha"}).Want(http.StatusCreated).JSON(&seed_companies)
+	c.Post("/w/1/api/companies", map[string]any{"name": "alpha"}).Want(http.StatusCreated).JSON(&seed_companies)
 	var seed_contacts data.Ref
-	c.Post("/api/contacts", map[string]any{"first_name": "alpha"}).Want(http.StatusCreated).JSON(&seed_contacts)
+	c.Post("/w/1/api/contacts", map[string]any{"first_name": "alpha"}).Want(http.StatusCreated).JSON(&seed_contacts)
 
 	var first, second deals.Deal
-	c.Post("/api/deals", map[string]any{"title": "alpha", "amount": 0, "stage": "lead", "close_date": "2026-01-02T00:00:00Z", "company_id": seed_companies.ID, "contact_id": seed_contacts.ID, "notes": "alpha"}).Want(http.StatusCreated).JSON(&first)
-	c.Post("/api/deals", map[string]any{"title": "bravo", "amount": 1, "stage": "qualified", "close_date": "2026-01-03T00:00:00Z", "company_id": seed_companies.ID, "contact_id": seed_contacts.ID, "notes": "bravo"}).Want(http.StatusCreated).JSON(&second)
+	c.Post("/w/1/api/deals", map[string]any{"title": "alpha", "amount": 0, "stage": "lead", "close_date": "2026-01-02T00:00:00Z", "company_id": seed_companies.ID, "contact_id": seed_contacts.ID, "notes": "alpha"}).Want(http.StatusCreated).JSON(&first)
+	c.Post("/w/1/api/deals", map[string]any{"title": "bravo", "amount": 1, "stage": "qualified", "close_date": "2026-01-03T00:00:00Z", "company_id": seed_companies.ID, "contact_id": seed_contacts.ID, "notes": "bravo"}).Want(http.StatusCreated).JSON(&second)
 	if first.ID == 0 || second.ID == 0 || first.ID == second.ID || first.CreatedAt.IsZero() {
 		t.Fatalf("POST answered %+v and %+v", first, second)
 	}
@@ -83,7 +83,7 @@ func TestStory(t *testing.T) {
 		{"?filter%5Bstage%5D=qualified&sort=id", []int64{second.ID}},
 	} {
 		var l data.List[deals.Deal]
-		c.Get("/api/deals" + tc.query).Want(http.StatusOK).JSON(&l)
+		c.Get("/w/1/api/deals" + tc.query).Want(http.StatusOK).JSON(&l)
 		if got := idsOf(l); !slices.Equal(got, tc.want) || l.Total != len(tc.want) {
 			t.Errorf("GET /api/deals%s = %v of %d, want %v", tc.query, got, l.Total, tc.want)
 		}
@@ -91,20 +91,20 @@ func TestStory(t *testing.T) {
 
 	// Only title changes.
 	var changed deals.Deal
-	c.Patch("/api/deals/"+idOf(first), map[string]any{"title": "charlie"}).Want(http.StatusOK).JSON(&changed)
+	c.Patch("/w/1/api/deals/"+idOf(first), map[string]any{"title": "charlie"}).Want(http.StatusOK).JSON(&changed)
 	if changed.Title != "charlie" || changed.ID != first.ID || !changed.CreatedAt.Equal(first.CreatedAt) {
 		t.Errorf("PATCH title answered %+v", changed)
 	}
 	var shown deals.Deal
-	c.Get("/api/deals/" + idOf(first)).Want(http.StatusOK).JSON(&shown)
+	c.Get("/w/1/api/deals/" + idOf(first)).Want(http.StatusOK).JSON(&shown)
 	if shown.Title != "charlie" {
 		t.Errorf("GET after the PATCH = %+v", shown)
 	}
 
-	c.Delete("/api/deals/" + idOf(second)).Want(http.StatusNoContent)
-	c.Get("/api/deals/" + idOf(second)).Want(http.StatusNotFound)
+	c.Delete("/w/1/api/deals/" + idOf(second)).Want(http.StatusNoContent)
+	c.Get("/w/1/api/deals/" + idOf(second)).Want(http.StatusNotFound)
 	var left data.List[deals.Deal]
-	c.Get("/api/deals").Want(http.StatusOK).JSON(&left)
+	c.Get("/w/1/api/deals").Want(http.StatusOK).JSON(&left)
 	if got := idsOf(left); !slices.Equal(got, []int64{first.ID}) {
 		t.Errorf("after the DELETE the list is %v, want only %d", got, first.ID)
 	}
@@ -112,11 +112,11 @@ func TestStory(t *testing.T) {
 	// No session: every route is refused.
 	anon := c.Fork()
 	for name, r := range map[string]*warptest.Response{
-		"list":   anon.Get("/api/deals"),
-		"show":   anon.Get("/api/deals/" + idOf(first)),
-		"create": anon.Post("/api/deals", map[string]any{"title": "bravo", "amount": 1, "stage": "qualified", "close_date": "2026-01-03T00:00:00Z", "company_id": seed_companies.ID, "contact_id": seed_contacts.ID, "notes": "bravo"}),
-		"update": anon.Patch("/api/deals/"+idOf(first), map[string]any{"title": "alpha"}),
-		"remove": anon.Delete("/api/deals/" + idOf(first)),
+		"list":   anon.Get("/w/1/api/deals"),
+		"show":   anon.Get("/w/1/api/deals/" + idOf(first)),
+		"create": anon.Post("/w/1/api/deals", map[string]any{"title": "bravo", "amount": 1, "stage": "qualified", "close_date": "2026-01-03T00:00:00Z", "company_id": seed_companies.ID, "contact_id": seed_contacts.ID, "notes": "bravo"}),
+		"update": anon.Patch("/w/1/api/deals/"+idOf(first), map[string]any{"title": "alpha"}),
+		"remove": anon.Delete("/w/1/api/deals/" + idOf(first)),
 	} {
 		if e := r.Want(http.StatusUnauthorized).Error(); e.Code != "unauthorized" {
 			t.Errorf("%s without a session: %+v", name, e)
@@ -130,18 +130,18 @@ func TestPipelineStages(t *testing.T) {
 	c := start(t)
 	authtest.Owner(t, c)
 	var open, won deals.Deal
-	c.Post("/api/deals", map[string]any{"title": "Fibre for Acme", "stage": "proposal", "amount": 1200.5}).Want(http.StatusCreated).JSON(&open)
-	c.Post("/api/deals", map[string]any{"title": "Globex renewal", "stage": "won", "amount": 800}).Want(http.StatusCreated).JSON(&won)
+	c.Post("/w/1/api/deals", map[string]any{"title": "Fibre for Acme", "stage": "proposal", "amount": 1200.5}).Want(http.StatusCreated).JSON(&open)
+	c.Post("/w/1/api/deals", map[string]any{"title": "Globex renewal", "stage": "won", "amount": 800}).Want(http.StatusCreated).JSON(&won)
 
 	var l data.List[deals.Deal]
-	c.Get("/api/deals?filter[stage]=won").Want(http.StatusOK).JSON(&l)
+	c.Get("/w/1/api/deals?filter[stage]=won").Want(http.StatusOK).JSON(&l)
 	if got := idsOf(l); !slices.Equal(got, []int64{won.ID}) {
 		t.Errorf("won deals = %v, want only %d", got, won.ID)
 	}
 
-	c.Post("/api/deals", map[string]any{"title": "Bad", "stage": "maybe"}).Want(http.StatusUnprocessableEntity)
-	c.Post("/api/deals", map[string]any{"title": "Bad", "stage": "lead", "amount": -1}).Want(http.StatusUnprocessableEntity)
-	c.Post("/api/deals", map[string]any{"stage": "lead"}).Want(http.StatusUnprocessableEntity)
+	c.Post("/w/1/api/deals", map[string]any{"title": "Bad", "stage": "maybe"}).Want(http.StatusUnprocessableEntity)
+	c.Post("/w/1/api/deals", map[string]any{"title": "Bad", "stage": "lead", "amount": -1}).Want(http.StatusUnprocessableEntity)
+	c.Post("/w/1/api/deals", map[string]any{"stage": "lead"}).Want(http.StatusUnprocessableEntity)
 }
 
 // GET /api/deals/stats is the pipeline the dashboard draws: each stage's
@@ -158,10 +158,10 @@ func TestPipelineStats(t *testing.T) {
 		{"title": "d", "stage": "won", "amount": 500},
 		{"title": "e", "stage": "lost", "amount": 70},
 	} {
-		c.Post("/api/deals", d).Want(http.StatusCreated)
+		c.Post("/w/1/api/deals", d).Want(http.StatusCreated)
 	}
 	var s deals.PipelineStats
-	c.Get("/api/deals/stats").Want(http.StatusOK).JSON(&s)
+	c.Get("/w/1/api/deals/stats").Want(http.StatusOK).JSON(&s)
 	if s.Deals != 5 || s.OpenValue != 350.5 || s.WonValue != 1500 || s.WonThisMonth != 2 {
 		t.Errorf("stats = %+v, want 5 deals, 350.5 open, 1500 won, 2 won this month", s)
 	}
@@ -175,7 +175,7 @@ func TestPipelineStats(t *testing.T) {
 	if !slices.Equal(s.ByStage, want) {
 		t.Errorf("by stage = %+v, want %+v", s.ByStage, want)
 	}
-	if e := c.Fork().Get("/api/deals/stats").Want(http.StatusUnauthorized).Error(); e.Code != "unauthorized" {
+	if e := c.Fork().Get("/w/1/api/deals/stats").Want(http.StatusUnauthorized).Error(); e.Code != "unauthorized" {
 		t.Errorf("stats without a session: %+v", e)
 	}
 }
@@ -187,14 +187,14 @@ func TestPipelineStatsCountEveryDeal(t *testing.T) {
 	c := start(t)
 	authtest.Owner(t, c)
 	for i := 0; i < 230; i++ {
-		c.Post("/api/deals", map[string]any{"title": "d" + strconv.Itoa(i), "stage": "lead", "amount": 10}).Want(http.StatusCreated)
+		c.Post("/w/1/api/deals", map[string]any{"title": "d" + strconv.Itoa(i), "stage": "lead", "amount": 10}).Want(http.StatusCreated)
 	}
 	db := data.For(c.App)
 	ctx := t.Context()
 	at := db.Now().Format("2006-01-02T15:04:05.000000000Z")
 	if err := db.Tx(ctx, func(ctx context.Context) error {
 		for i := 0; i < 5000; i++ {
-			if _, err := db.Exec(ctx, `INSERT INTO deals (title, amount, stage, notes, created_at, updated_at) VALUES (?, 1, 'lost', '', ?, ?)`, "bulk"+strconv.Itoa(i), at, at); err != nil {
+			if _, err := db.Exec(ctx, `INSERT INTO deals (workspace_id, title, amount, stage, notes, created_at, updated_at) VALUES (1, ?, 1, 'lost', '', ?, ?)`, "bulk"+strconv.Itoa(i), at, at); err != nil {
 				return err
 			}
 		}
@@ -203,7 +203,7 @@ func TestPipelineStatsCountEveryDeal(t *testing.T) {
 		t.Fatal(err)
 	}
 	var s deals.PipelineStats
-	c.Get("/api/deals/stats").Want(http.StatusOK).JSON(&s)
+	c.Get("/w/1/api/deals/stats").Want(http.StatusOK).JSON(&s)
 	if s.Deals != 5230 || s.ByStage[0].Deals != 230 || s.ByStage[0].Value != 2300 || s.OpenValue != 2300 || s.ByStage[4].Deals != 5000 || s.ByStage[4].Value != 5000 {
 		t.Errorf("stats = %d deals, lead %+v, lost %+v, open %v; want 5230, 230 lead worth 2300, 5000 lost worth 5000", s.Deals, s.ByStage[0], s.ByStage[4], s.OpenValue)
 	}
@@ -221,32 +221,32 @@ func TestWonAtIsTheMomentOfWinning(t *testing.T) {
 	db.SetClock(func() time.Time { return lastMonth })
 
 	var old, fresh deals.Deal
-	c.Post("/api/deals", map[string]any{"title": "Old", "stage": "proposal"}).Want(http.StatusCreated).JSON(&old)
-	c.Patch("/api/deals/"+idOf(old), map[string]any{"stage": "won"}).Want(http.StatusOK)
+	c.Post("/w/1/api/deals", map[string]any{"title": "Old", "stage": "proposal"}).Want(http.StatusCreated).JSON(&old)
+	c.Patch("/w/1/api/deals/"+idOf(old), map[string]any{"stage": "won"}).Want(http.StatusOK)
 
 	db.SetClock(func() time.Time { return now })
-	c.Patch("/api/deals/"+idOf(old), map[string]any{"title": "Old, renamed"}).Want(http.StatusOK)
-	c.Post("/api/deals", map[string]any{"title": "Fresh", "stage": "won"}).Want(http.StatusCreated).JSON(&fresh)
+	c.Patch("/w/1/api/deals/"+idOf(old), map[string]any{"title": "Old, renamed"}).Want(http.StatusOK)
+	c.Post("/w/1/api/deals", map[string]any{"title": "Fresh", "stage": "won"}).Want(http.StatusCreated).JSON(&fresh)
 
 	var got deals.Deal
-	c.Get("/api/deals/" + idOf(old)).Want(http.StatusOK).JSON(&got)
+	c.Get("/w/1/api/deals/" + idOf(old)).Want(http.StatusOK).JSON(&got)
 	if got.WonAt == nil || !got.WonAt.Equal(lastMonth) {
 		t.Errorf("won_at of the renamed deal = %v, want %v", got.WonAt, lastMonth)
 	}
 	var s deals.PipelineStats
-	c.Get("/api/deals/stats").Want(http.StatusOK).JSON(&s)
+	c.Get("/w/1/api/deals/stats").Want(http.StatusOK).JSON(&s)
 	if s.WonThisMonth != 1 {
 		t.Errorf("won this month = %d, want 1 (only Fresh)", s.WonThisMonth)
 	}
 
-	c.Patch("/api/deals/"+idOf(fresh), map[string]any{"stage": "lost"}).Want(http.StatusOK)
-	c.Get("/api/deals/" + idOf(fresh)).Want(http.StatusOK).JSON(&got)
+	c.Patch("/w/1/api/deals/"+idOf(fresh), map[string]any{"stage": "lost"}).Want(http.StatusOK)
+	c.Get("/w/1/api/deals/" + idOf(fresh)).Want(http.StatusOK).JSON(&got)
 	if got.WonAt != nil {
 		t.Errorf("won_at after leaving won = %v, want none", got.WonAt)
 	}
 
 	// won_at is the server's: a body that sends it is refused.
-	c.Patch("/api/deals/"+idOf(old), map[string]any{"won_at": now.Format(time.RFC3339)}).Want(http.StatusBadRequest)
+	c.Patch("/w/1/api/deals/"+idOf(old), map[string]any{"won_at": now.Format(time.RFC3339)}).Want(http.StatusBadRequest)
 }
 
 // legacyDeals writes deals as the app kept them before won_at and
@@ -266,7 +266,7 @@ func legacyDeals(t *testing.T, stages ...string) (*warptest.Client, []string) {
 			t.Fatal(err)
 		}
 		id, _ := res.LastInsertId()
-		paths = append(paths, "/api/deals/"+strconv.FormatInt(id, 10))
+		paths = append(paths, "/w/1/api/deals/"+strconv.FormatInt(id, 10))
 	}
 	after := startOn(t, path)
 	authtest.Owner(t, after)
@@ -276,7 +276,7 @@ func legacyDeals(t *testing.T, stages ...string) (*warptest.Client, []string) {
 // wonThisMonth is the dashboard's count of deals won this month.
 func wonThisMonth(c *warptest.Client) int {
 	var s deals.PipelineStats
-	c.Get("/api/deals/stats").Want(http.StatusOK).JSON(&s)
+	c.Get("/w/1/api/deals/stats").Want(http.StatusOK).JSON(&s)
 	return s.WonThisMonth
 }
 

@@ -47,13 +47,13 @@ func TestStory(t *testing.T) {
 	c := start(t)
 	authtest.Owner(t, c)
 	var seed_contacts data.Ref
-	c.Post("/api/contacts", map[string]any{"first_name": "alpha"}).Want(http.StatusCreated).JSON(&seed_contacts)
+	c.Post("/w/1/api/contacts", map[string]any{"first_name": "alpha"}).Want(http.StatusCreated).JSON(&seed_contacts)
 	var seed_deals data.Ref
-	c.Post("/api/deals", map[string]any{"title": "alpha", "stage": "lead"}).Want(http.StatusCreated).JSON(&seed_deals)
+	c.Post("/w/1/api/deals", map[string]any{"title": "alpha", "stage": "lead"}).Want(http.StatusCreated).JSON(&seed_deals)
 
 	var first, second activities.Activity
-	c.Post("/api/activities", map[string]any{"kind": "note", "subject": "alpha", "body": "alpha", "due_at": "2026-01-02T03:04:05Z", "done": false, "contact_id": seed_contacts.ID, "deal_id": seed_deals.ID}).Want(http.StatusCreated).JSON(&first)
-	c.Post("/api/activities", map[string]any{"kind": "call", "subject": "bravo", "body": "bravo", "due_at": "2026-01-03T04:04:05Z", "done": true, "contact_id": seed_contacts.ID, "deal_id": seed_deals.ID}).Want(http.StatusCreated).JSON(&second)
+	c.Post("/w/1/api/activities", map[string]any{"kind": "note", "subject": "alpha", "body": "alpha", "due_at": "2026-01-02T03:04:05Z", "done": false, "contact_id": seed_contacts.ID, "deal_id": seed_deals.ID}).Want(http.StatusCreated).JSON(&first)
+	c.Post("/w/1/api/activities", map[string]any{"kind": "call", "subject": "bravo", "body": "bravo", "due_at": "2026-01-03T04:04:05Z", "done": true, "contact_id": seed_contacts.ID, "deal_id": seed_deals.ID}).Want(http.StatusCreated).JSON(&second)
 	if first.ID == 0 || second.ID == 0 || first.ID == second.ID || first.CreatedAt.IsZero() {
 		t.Fatalf("POST answered %+v and %+v", first, second)
 	}
@@ -74,7 +74,7 @@ func TestStory(t *testing.T) {
 		{"?filter%5Bkind%5D=call&sort=id", []int64{second.ID}},
 	} {
 		var l data.List[activities.Activity]
-		c.Get("/api/activities" + tc.query).Want(http.StatusOK).JSON(&l)
+		c.Get("/w/1/api/activities" + tc.query).Want(http.StatusOK).JSON(&l)
 		if got := idsOf(l); !slices.Equal(got, tc.want) || l.Total != len(tc.want) {
 			t.Errorf("GET /api/activities%s = %v of %d, want %v", tc.query, got, l.Total, tc.want)
 		}
@@ -82,20 +82,20 @@ func TestStory(t *testing.T) {
 
 	// Only kind changes.
 	var changed activities.Activity
-	c.Patch("/api/activities/"+idOf(first), map[string]any{"kind": "email"}).Want(http.StatusOK).JSON(&changed)
+	c.Patch("/w/1/api/activities/"+idOf(first), map[string]any{"kind": "email"}).Want(http.StatusOK).JSON(&changed)
 	if changed.Kind != "email" || changed.ID != first.ID || !changed.CreatedAt.Equal(first.CreatedAt) {
 		t.Errorf("PATCH kind answered %+v", changed)
 	}
 	var shown activities.Activity
-	c.Get("/api/activities/" + idOf(first)).Want(http.StatusOK).JSON(&shown)
+	c.Get("/w/1/api/activities/" + idOf(first)).Want(http.StatusOK).JSON(&shown)
 	if shown.Kind != "email" {
 		t.Errorf("GET after the PATCH = %+v", shown)
 	}
 
-	c.Delete("/api/activities/" + idOf(second)).Want(http.StatusNoContent)
-	c.Get("/api/activities/" + idOf(second)).Want(http.StatusNotFound)
+	c.Delete("/w/1/api/activities/" + idOf(second)).Want(http.StatusNoContent)
+	c.Get("/w/1/api/activities/" + idOf(second)).Want(http.StatusNotFound)
 	var left data.List[activities.Activity]
-	c.Get("/api/activities").Want(http.StatusOK).JSON(&left)
+	c.Get("/w/1/api/activities").Want(http.StatusOK).JSON(&left)
 	if got := idsOf(left); !slices.Equal(got, []int64{first.ID}) {
 		t.Errorf("after the DELETE the list is %v, want only %d", got, first.ID)
 	}
@@ -103,11 +103,11 @@ func TestStory(t *testing.T) {
 	// No session: every route is refused.
 	anon := c.Fork()
 	for name, r := range map[string]*warptest.Response{
-		"list":   anon.Get("/api/activities"),
-		"show":   anon.Get("/api/activities/" + idOf(first)),
-		"create": anon.Post("/api/activities", map[string]any{"kind": "call", "subject": "bravo", "body": "bravo", "due_at": "2026-01-03T04:04:05Z", "done": true, "contact_id": seed_contacts.ID, "deal_id": seed_deals.ID}),
-		"update": anon.Patch("/api/activities/"+idOf(first), map[string]any{"kind": "note"}),
-		"remove": anon.Delete("/api/activities/" + idOf(first)),
+		"list":   anon.Get("/w/1/api/activities"),
+		"show":   anon.Get("/w/1/api/activities/" + idOf(first)),
+		"create": anon.Post("/w/1/api/activities", map[string]any{"kind": "call", "subject": "bravo", "body": "bravo", "due_at": "2026-01-03T04:04:05Z", "done": true, "contact_id": seed_contacts.ID, "deal_id": seed_deals.ID}),
+		"update": anon.Patch("/w/1/api/activities/"+idOf(first), map[string]any{"kind": "note"}),
+		"remove": anon.Delete("/w/1/api/activities/" + idOf(first)),
 	} {
 		if e := r.Want(http.StatusUnauthorized).Error(); e.Code != "unauthorized" {
 			t.Errorf("%s without a session: %+v", name, e)
@@ -121,19 +121,19 @@ func TestOpenActivitiesOfADeal(t *testing.T) {
 	c := start(t)
 	authtest.Owner(t, c)
 	var deal data.Ref
-	c.Post("/api/deals", map[string]any{"title": "Fibre for Acme", "stage": "lead"}).Want(http.StatusCreated).JSON(&deal)
+	c.Post("/w/1/api/deals", map[string]any{"title": "Fibre for Acme", "stage": "lead"}).Want(http.StatusCreated).JSON(&deal)
 	d := strconv.FormatInt(deal.ID, 10)
 
 	var call, sent activities.Activity
-	c.Post("/api/activities", map[string]any{"kind": "call", "subject": "Call back", "deal_id": deal.ID}).Want(http.StatusCreated).JSON(&call)
-	c.Post("/api/activities", map[string]any{"kind": "email", "subject": "Quote sent", "deal_id": deal.ID, "done": true}).Want(http.StatusCreated).JSON(&sent)
-	c.Post("/api/activities", map[string]any{"kind": "note", "subject": "Unrelated"}).Want(http.StatusCreated)
+	c.Post("/w/1/api/activities", map[string]any{"kind": "call", "subject": "Call back", "deal_id": deal.ID}).Want(http.StatusCreated).JSON(&call)
+	c.Post("/w/1/api/activities", map[string]any{"kind": "email", "subject": "Quote sent", "deal_id": deal.ID, "done": true}).Want(http.StatusCreated).JSON(&sent)
+	c.Post("/w/1/api/activities", map[string]any{"kind": "note", "subject": "Unrelated"}).Want(http.StatusCreated)
 
 	var l data.List[activities.Activity]
-	c.Get("/api/activities?filter[deal_id]=" + d + "&filter[done]=false").Want(http.StatusOK).JSON(&l)
+	c.Get("/w/1/api/activities?filter[deal_id]=" + d + "&filter[done]=false").Want(http.StatusOK).JSON(&l)
 	if got := idsOf(l); !slices.Equal(got, []int64{call.ID}) {
 		t.Errorf("open activities of the deal = %v, want only %d", got, call.ID)
 	}
 
-	c.Post("/api/activities", map[string]any{"kind": "fax", "subject": "No"}).Want(http.StatusUnprocessableEntity)
+	c.Post("/w/1/api/activities", map[string]any{"kind": "fax", "subject": "No"}).Want(http.StatusUnprocessableEntity)
 }
