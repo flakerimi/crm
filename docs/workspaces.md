@@ -18,10 +18,10 @@ A person has one account (Warp's `auth`) and, per workspace, at most one members
 | --- | --- | --- | --- |
 | `viewer` | read | read | read |
 | `member` | read, create, edit | read | read |
-| `administrator` | read, create, edit, delete | read; add, change and remove viewers and members, and make them nothing above member | read, rename |
-| `owner` | as administrator | every role: only an owner appoints, demotes or removes an administrator or an owner | as administrator |
+| `administrator` | read, create, edit, delete | read; add, invite, change and remove viewers and members, and make them nothing above member | read, rename |
+| `owner` | as administrator | every role: only an owner appoints, invites, demotes or removes an administrator or an owner | as administrator, and transfer ownership |
 
-- A workspace always keeps at least one owner: removing or demoting the last one is refused (409).
+- A workspace always keeps at least one owner: removing or demoting the last one is refused (409) until ownership is transferred.
 - No one changes their own role or removes themselves (409), as in Warp's `/users`.
 - The account's app-wide role (Warp's) does not open a workspace. **Default:** an app-wide `owner` or `administrator` may create workspaces; the creator becomes the workspace's owner.
 - A role change or removal applies to the next request, and to an open live stream within its heartbeat.
@@ -57,7 +57,34 @@ Every route under `/api` takes the prefix, so one `setBase` serves the whole cli
 
 An administrator who gives or takes a role above member is answered 403 `Only an owner appoints administrators and owners.`.
 `add_member` takes an address that already has an account (422 on `email` otherwise, `This address has no account yet; invite it first.`).
-Invitations bound to a workspace, their expiry and revocation are row `crm-isolation`'s.
+
+### Invitations
+
+An invitation brings one address into one workspace with one role. It is made by an administrator (viewer or member) or an owner (any role), mailed as a link `<APP_URL>/invitation#token=<token>`, lasts 7 days from when it is made, works once, and can be revoked until it is used. The token is kept only as its hash; no route answers it, so it is only ever in the mail.
+
+| Name | Route | Takes | Answers | Who |
+| --- | --- | --- | --- | --- |
+| `invitations` | `GET /api/workspaces/{id}/invitations` | | `[]Invitation` (`id`, `email`, `role`, `invited_by`, `expires_at`, `state`: `pending`, `accepted`, `revoked` or `expired`), newest first | administrator, owner |
+| `invite` | `POST /api/workspaces/{id}/invitations` | `{email, role}` | 201 `Invitation`, and the mail | administrator (viewer or member), owner (any role) |
+| `revoke_invitation` | `DELETE /api/workspaces/{id}/invitations/{invitation_id}` | | 204 | administrator (one for viewer or member), owner (any) |
+| `invitation` | `POST /api/workspaces/invitation` | `{token}` | `InvitationView` (`workspace`, `email`, `role`, `has_account`) | anyone holding the token |
+| `accept` | `POST /api/workspaces/invitation/accept` | `{token}` | `View` of the workspace joined | the signed-in account whose email is the invitation's |
+| `accept_new` | `POST /api/workspaces/invitation/join` | `{token, password, name}` | 201 `View`, and the account signed in | anyone holding the token of an address with no account yet |
+
+- Inviting an address that is a member already, or that has a pending invitation to the workspace, is 409; revoke the pending one to send another.
+- A token that does not exist, was used, was revoked or has expired is answered alike, 404 `This invitation link does not work any more; ask for a new one.`, so a token says nothing about a workspace it is not for.
+- `accept` by an account whose email is not the invitation's is 403 `This invitation is for another address.`; `accept_new` for an address that has an account is 409 `This address has an account; sign in and accept.`.
+- `accept_new` makes the account with the app-wide role `viewer` (which grants no workspace) and the membership in one transaction, and signs it in.
+- Accepting or revoking an invitation that another request accepted or revoked first is answered as a link that does not work (404) or 204, never twice a membership.
+- The page at `/invitation` (row `crm-ui-v13`) reads the token from the address's `#`, asks `invitation` what it is, and offers `accept` (signed in as that address), sign in, or `accept_new`.
+
+### Ownership transfer
+
+| Name | Route | Takes | Answers | Who |
+| --- | --- | --- | --- | --- |
+| `transfer` | `POST /api/workspaces/{id}/transfer` | `{user_id}` | `[]Member` of the workspace | an owner |
+
+In one transaction the member `user_id` becomes an owner and the caller an administrator. It is the one way an owner gives up being one, so the last owner can leave only after a transfer. Transferring to oneself, or to an account that is not a member, is 409 or 404; another owner may still be demoted by an owner as before.
 
 ### The four resources
 
@@ -95,6 +122,10 @@ So a second start changes nothing; a member removed, or an account made, after t
 An account made later belongs to no workspace until it is added, with one exception: the app's first owner, made at setup on a new install, becomes the owner of `Main` when it is made while no workspace has any member.
 After the upgrade, counts and stats are what they were.
 
+## Acceptance (row `crm-isolation`)
+
+The two-workspace workflow of the PRD runs end to end over the API and the live streams: one account in both workspaces with different roles and a viewer, through invitations, the sales workflow, aggregates, search and relation choices, ownership transfer, and a removal that takes effect for open sessions and streams.
+
 ## Not in this row
 
-Workspace invitations (`crm-isolation`), tokens and integration credentials (`crm-api-v1`), webhooks (`crm-webhooks`), and the switcher and screens (`crm-ui-v13`).
+Tokens and integration credentials (`crm-api-v1`), webhooks (`crm-webhooks`), and the switcher and screens (`crm-ui-v13`).
