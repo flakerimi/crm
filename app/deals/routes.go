@@ -6,7 +6,6 @@ import (
 	"log/slog"
 
 	"github.com/flakerimi/weft/warp"
-	"github.com/flakerimi/weft/warp/auth"
 	"github.com/flakerimi/weft/warp/data"
 	"github.com/flakerimi/weft/warp/events"
 
@@ -28,7 +27,7 @@ func (m *module) Register(app *warp.App) error {
 	m.db = data.For(app)
 	m.store = data.NewStore[Deal](m.db, "deals")
 	workspaces.Resource(app, "/deals", m.store, workspaces.Table{Name: "deals", Singular: "deal", Title: "title"})
-	warp.Get(app, "/deals/stats", m.stats, warp.Name("stats"), auth.Can("deals:read"))
+	warp.Get(app, "/deals/stats", m.stats, warp.Name("stats"), workspaces.Guard(app, "deals:read"))
 	bus := events.For(app)
 	bus.On("deals.created", m.wonAt)
 	bus.On("deals.updated", m.wonAt)

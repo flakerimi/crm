@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -128,7 +129,7 @@ func TestV1Shapes(t *testing.T) {
 	}{
 		"company":  {co, "address,domain,industry,name,phone"},
 		"contact":  {ct, "company,company_id,email,first_name,last_name,notes,phone,title"},
-		"deal":     {d, "amount,close_date,company_id,contact,contact_id,notes,stage,title,won_at"},
+		"deal":     {d, "amount,close_date,company_id,contact,contact_id,notes,seen_stage,stage,title,won_at"},
 		"activity": {ac, "body,contact_id,deal,deal_id,done,due_at,kind,subject"},
 	} {
 		want := strings.Split(base+","+tc.want, ",")
@@ -179,7 +180,7 @@ func TestV1Pages(t *testing.T) {
 	}
 	c.Get(A + "/contacts?sort=notes").Want(http.StatusBadRequest)
 	c.Get(A + "/contacts?filter%5Bnotes%5D=x").Want(http.StatusBadRequest)
-	c.Get(A + "/contacts?per_page=101").Want(http.StatusBadRequest)
+	c.Get(A + "/contacts?per_page=101").Want(http.StatusUnprocessableEntity)
 	c.Get(A + "/contacts?page=zero").Want(http.StatusBadRequest)
 }
 
@@ -516,7 +517,7 @@ func TestV1ExamplesRun(t *testing.T) {
 	// subscribe-deals.sh, until its credential is revoked.
 	cmd := exec.Command("bash", filepath.Join(dir, "subscribe-deals.sh"))
 	cmd.Env = append(os.Environ(), "CRM_URL="+srv.URL, "CRM_TOKEN="+cr.Secret, "ONCE=1")
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -543,4 +544,22 @@ func TestV1ExamplesRun(t *testing.T) {
 	if got := strings.TrimSpace(buf.String()); got != "ready\nupdated "+id(d.ID) {
 		t.Errorf("subscribe-deals.sh printed %q", got)
 	}
+}
+
+// lockedBuffer is a buffer a command writes while the test reads it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

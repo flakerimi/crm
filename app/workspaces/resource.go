@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/flakerimi/weft/warp"
-	"github.com/flakerimi/weft/warp/auth"
 	"github.com/flakerimi/weft/warp/data"
 	"github.com/flakerimi/weft/warp/events"
 )
@@ -61,7 +60,8 @@ type patchInput[T any] struct {
 func Resource[T any, P Scoped[T]](app *warp.App, path string, store *data.Store[T], t Table) {
 	db := data.For(app)
 	bus := events.For(app)
-	guard := auth.Can(t.Name + ":read")
+	read := guard(db, t.Name+":read", true)
+	perm := func(action string) string { return t.Name + ":" + action }
 	notFound := func(id int64) error { return warp.NotFound(fmt.Sprintf("No %s has id %d.", t.Singular, id)) }
 	emit := func(ctx context.Context, ws int64, action string, id int64) {
 		_ = bus.Emit(ctx, changed, Change{WorkspaceID: ws, Resource: t.Name, Action: action, ID: id})
@@ -86,7 +86,7 @@ func Resource[T any, P Scoped[T]](app *warp.App, path string, store *data.Store[
 	}
 
 	warp.Get(app, path, func(ctx context.Context, q data.Query) (data.List[T], error) {
-		a, err := Need(ctx, db, "viewer")
+		a, err := Need(ctx, db, "viewer", perm("read"))
 		if err != nil {
 			return data.List[T]{Items: []T{}}, err
 		}
@@ -97,27 +97,27 @@ func Resource[T any, P Scoped[T]](app *warp.App, path string, store *data.Store[
 		filter["workspace_id"] = strconv.FormatInt(a.Workspace, 10)
 		q.Filter = filter
 		return store.List(ctx, q)
-	}, guard, warp.Name("list"))
+	}, read, warp.Name("list"))
 
 	warp.Get(app, path+"/all", func(ctx context.Context, q data.AllQuery) ([]data.Ref, error) {
-		a, err := Need(ctx, db, "viewer")
+		a, err := Need(ctx, db, "viewer", perm("read"))
 		if err != nil {
 			return []data.Ref{}, err
 		}
 		return all(ctx, db, t, a.Workspace, q.Q)
-	}, guard, warp.Name("all"))
+	}, read, warp.Name("all"))
 
 	warp.Get(app, path+"/{id}", func(ctx context.Context, in data.ID) (T, error) {
-		a, err := Need(ctx, db, "viewer")
+		a, err := Need(ctx, db, "viewer", perm("read"))
 		if err != nil {
 			var zero T
 			return zero, err
 		}
 		return mine(ctx, a.Workspace, in.ID, false)
-	}, guard, warp.Name("show"))
+	}, read, warp.Name("show"))
 
 	warp.Post(app, path, func(ctx context.Context, v T) (T, error) {
-		a, err := Need(ctx, db, "member")
+		a, err := Need(ctx, db, "member", perm("create"))
 		if err != nil {
 			return v, err
 		}
@@ -130,11 +130,11 @@ func Resource[T any, P Scoped[T]](app *warp.App, path string, store *data.Store[
 		}
 		emit(ctx, a.Workspace, "created", recordID(&v))
 		return v, nil
-	}, guard, warp.Name("create"))
+	}, read, warp.Name("create"))
 
 	warp.Patch(app, path+"/{id}", func(ctx context.Context, in patchInput[T]) (T, error) {
 		var out T
-		a, err := Need(ctx, db, "member")
+		a, err := Need(ctx, db, "member", perm("update"))
 		if err != nil {
 			return out, err
 		}
@@ -156,10 +156,10 @@ func Resource[T any, P Scoped[T]](app *warp.App, path string, store *data.Store[
 			return err
 		})
 		return out, err
-	}, guard, warp.Name("update"))
+	}, read, warp.Name("update"))
 
 	warp.Delete(app, path+"/{id}", func(ctx context.Context, in data.ID) (warp.None, error) {
-		a, err := Need(ctx, db, "administrator")
+		a, err := Need(ctx, db, "administrator", perm("delete"))
 		if err != nil {
 			return warp.None{}, err
 		}
@@ -174,7 +174,7 @@ func Resource[T any, P Scoped[T]](app *warp.App, path string, store *data.Store[
 			return nil
 		})
 		return warp.None{}, err
-	}, guard, warp.Name("remove"))
+	}, read, warp.Name("remove"))
 }
 
 // recordID is the id data.Record holds.

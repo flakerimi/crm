@@ -41,7 +41,7 @@ var (
 // deal is won this month when won_at, the moment its stage became won, is in
 // this month (UTC) by the store's clock.
 func (m *module) stats(ctx context.Context, _ warp.None) (PipelineStats, error) {
-	a, err := workspaces.Need(ctx, m.db, "viewer")
+	a, err := workspaces.Need(ctx, m.db, "viewer", "deals:read")
 	if err != nil {
 		return PipelineStats{ByStage: []StageTotal{}}, err
 	}

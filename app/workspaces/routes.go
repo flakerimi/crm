@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/flakerimi/weft/warp"
-	"github.com/flakerimi/weft/warp/auth"
 	"github.com/flakerimi/weft/warp/data"
 	"github.com/flakerimi/weft/warp/events"
 )
@@ -26,6 +25,8 @@ type module struct {
 	memberships *data.Store[Membership]
 	choices     *data.Store[Choice]
 	invitations *data.Store[invitationRow]
+	tokens      *data.Store[tokenRow]
+	credentials *data.Store[credentialRow]
 }
 
 // Module returns the module, for app/modules.go to list before the four
@@ -73,7 +74,7 @@ func (m *module) Register(app *warp.App) error {
 	app.WrapAll(stripPrefix)
 	app.Wrap(m.memberGate)
 
-	in := auth.Can("workspaces:read")
+	in := guard(m.db, "workspaces:read", false)
 	warp.Get(app, "/workspaces", m.list, warp.Name("list"), in)
 	warp.Post(app, "/workspaces", m.create, warp.Name("create"), in)
 	warp.Get(app, "/workspaces/current", m.current, warp.Name("current"), in)
@@ -84,15 +85,13 @@ func (m *module) Register(app *warp.App) error {
 	warp.Patch(app, "/workspaces/{id}/members/{user_id}", m.updateMember, warp.Name("update_member"), in)
 	warp.Delete(app, "/workspaces/{id}/members/{user_id}", m.removeMember, warp.Name("remove_member"), in)
 	app.Handle("GET /workspaces/live", http.HandlerFunc(m.live), warp.Name("live"), warp.Streaming())
+	app.Handle("GET /v1/workspaces/live", http.HandlerFunc(m.live), warp.Name("live_v1"), warp.Streaming())
 
 	m.invitationRoutes(app)
+	m.tokenRoutes(app)
+	m.credentialRoutes(app)
 	m.bus.On("users.created", m.firstOwner)
 	return nil
-}
-
-func user(ctx context.Context) auth.User {
-	u, _ := auth.UserOf(ctx)
-	return u
 }
 
 // views lists the workspaces account u belongs to, by id, and marks the one
@@ -162,6 +161,9 @@ func (m *module) view(ctx context.Context, u, ws int64) (View, error) {
 
 // create makes a workspace, for an app-wide owner or administrator, who owns it.
 func (m *module) create(ctx context.Context, in nameInput) (View, error) {
+	if err := signedIn(ctx); err != nil {
+		return View{}, err
+	}
 	u := user(ctx)
 	if u.Role != "owner" && u.Role != "administrator" {
 		return View{}, warp.Forbidden("Only the app's owners and administrators make workspaces.")
@@ -181,6 +183,9 @@ func (m *module) create(ctx context.Context, in nameInput) (View, error) {
 
 // choose makes ws the workspace a new tab of the account opens on.
 func (m *module) choose(ctx context.Context, in data.ID) (View, error) {
+	if err := signedIn(ctx); err != nil {
+		return View{}, err
+	}
 	u := user(ctx)
 	if _, err := needIn(ctx, m.db, u, in.ID, "viewer"); err != nil {
 		return View{}, err
@@ -204,6 +209,9 @@ func (m *module) choose(ctx context.Context, in data.ID) (View, error) {
 }
 
 func (m *module) rename(ctx context.Context, in renameInput) (View, error) {
+	if err := signedIn(ctx); err != nil {
+		return View{}, err
+	}
 	u := user(ctx)
 	if _, err := needIn(ctx, m.db, u, in.ID, "administrator"); err != nil {
 		return View{}, err
@@ -254,6 +262,9 @@ func mayGive(actor, role string) error {
 }
 
 func (m *module) addMember(ctx context.Context, in addInput) (Member, error) {
+	if err := signedIn(ctx); err != nil {
+		return Member{}, err
+	}
 	if beforeWrite != nil {
 		beforeWrite()
 	}
@@ -309,6 +320,9 @@ func (m *module) lastOwner(ctx context.Context, ws int64, had string) error {
 }
 
 func (m *module) updateMember(ctx context.Context, in roleInput) (Member, error) {
+	if err := signedIn(ctx); err != nil {
+		return Member{}, err
+	}
 	if beforeWrite != nil {
 		beforeWrite()
 	}
@@ -342,6 +356,9 @@ func (m *module) updateMember(ctx context.Context, in roleInput) (Member, error)
 }
 
 func (m *module) removeMember(ctx context.Context, in memberInput) (warp.None, error) {
+	if err := signedIn(ctx); err != nil {
+		return warp.None{}, err
+	}
 	if beforeWrite != nil {
 		beforeWrite()
 	}
@@ -385,20 +402,39 @@ var heartbeat = 25 * time.Second
 // live streams the changes of workspace ?workspace=<id> to a member of it, as
 // server-sent events, until the member is removed or goes.
 func (m *module) live(w http.ResponseWriter, r *http.Request) {
-	u, err := auth.Check(r, "workspaces:read")
+	ctx := r.Context()
+	who, err := resolve(ctx, m.db, r, "workspaces:read")
 	if err != nil {
 		warp.WriteError(w, r, err)
 		return
 	}
-	ws, err := strconv.ParseInt(r.URL.Query().Get("workspace"), 10, 64)
-	if err != nil || ws <= 0 {
-		warp.WriteError(w, r, warp.BadRequest("Say which workspace to stream: add ?workspace=<id>."))
-		return
+	var ws int64
+	if q := r.URL.Query().Get("workspace"); q != "" || who.cred == nil {
+		ws, err = strconv.ParseInt(q, 10, 64)
+		if err != nil || ws <= 0 {
+			warp.WriteError(w, r, warp.BadRequest("Say which workspace to stream: add ?workspace=<id>."))
+			return
+		}
 	}
-	ctx := r.Context()
-	if _, err := needIn(ctx, m.db, u, ws, "viewer"); err != nil {
+	// allowed is what the caller may still stream: for a credential, its
+	// own workspace and the resources it may read; for a person, a
+	// workspace it is a member of.
+	allowed := func(who caller) error {
+		if who.cred != nil {
+			if ws != 0 && ws != who.cred.WorkspaceID {
+				return warp.Forbidden(notYours)
+			}
+			return nil
+		}
+		_, err := needIn(ctx, m.db, who.user, ws, "viewer")
+		return err
+	}
+	if err := allowed(who); err != nil {
 		warp.WriteError(w, r, err)
 		return
+	}
+	if who.cred != nil {
+		ws = who.cred.WorkspaceID
 	}
 	ch, unsub := m.bus.Subscribe([]string{"crm"})
 	defer unsub()
@@ -432,7 +468,7 @@ func (m *module) live(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			var c Change
-			if e.Name != changed || json.Unmarshal(e.Data, &c) != nil || c.WorkspaceID != ws {
+			if e.Name != changed || json.Unmarshal(e.Data, &c) != nil || c.WorkspaceID != ws || who.cred != nil && !who.cred.may(c.Resource+":read") {
 				continue
 			}
 			raw, _ := json.Marshal(c)
@@ -440,12 +476,11 @@ func (m *module) live(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-tick.C:
-			if _, err := auth.Check(r, "workspaces:read"); err != nil {
+			again, err := resolve(ctx, m.db, r, "workspaces:read")
+			if err != nil || allowed(again) != nil {
 				return
 			}
-			if _, err := needIn(ctx, m.db, u, ws, "viewer"); err != nil {
-				return
-			}
+			who = again
 			if !write(": ping\n\n") {
 				return
 			}

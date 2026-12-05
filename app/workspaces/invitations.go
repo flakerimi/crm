@@ -88,7 +88,7 @@ const (
 // Ownership transfer.
 func (m *module) invitationRoutes(app *warp.App) {
 	m.invitations = data.NewStore[invitationRow](m.db, "workspace_invitations")
-	in := auth.Can("workspaces:read")
+	in := guard(m.db, "workspaces:read", false)
 	warp.Get(app, "/workspaces/{id}/invitations", m.listInvitations, warp.Name("invitations"), in)
 	warp.Post(app, "/workspaces/{id}/invitations", m.invite, warp.Name("invite"), in)
 	warp.Delete(app, "/workspaces/{id}/invitations/{invitation_id}", m.revoke, warp.Name("revoke_invitation"), in)
@@ -135,6 +135,9 @@ func state(r invitationRow, now time.Time) string {
 
 func (m *module) listInvitations(ctx context.Context, in data.ID) ([]WorkspaceInvitation, error) {
 	out := []WorkspaceInvitation{}
+	if err := signedIn(ctx); err != nil {
+		return out, err
+	}
 	if _, err := needIn(ctx, m.db, user(ctx), in.ID, "administrator"); err != nil {
 		return out, err
 	}
@@ -171,6 +174,9 @@ func (m *module) listInvitations(ctx context.Context, in data.ID) ([]WorkspaceIn
 }
 
 func (m *module) invite(ctx context.Context, in inviteInput) (WorkspaceInvitation, error) {
+	if err := signedIn(ctx); err != nil {
+		return WorkspaceInvitation{}, err
+	}
 	if beforeWrite != nil {
 		beforeWrite()
 	}
@@ -224,6 +230,9 @@ func (m *module) invite(ctx context.Context, in inviteInput) (WorkspaceInvitatio
 }
 
 func (m *module) revoke(ctx context.Context, in invitationID) (warp.None, error) {
+	if err := signedIn(ctx); err != nil {
+		return warp.None{}, err
+	}
 	if beforeWrite != nil {
 		beforeWrite()
 	}
@@ -310,6 +319,9 @@ func (m *module) enter(ctx context.Context, r invitationRow, account int64) erro
 }
 
 func (m *module) accept(ctx context.Context, in tokenInput) (View, error) {
+	if err := signedIn(ctx); err != nil {
+		return View{}, err
+	}
 	u := user(ctx)
 	var ws int64
 	err := m.db.Tx(ctx, func(ctx context.Context) error {
@@ -368,6 +380,9 @@ func (m *module) join(ctx context.Context, in joinInput) (View, error) {
 // transfer makes member in.UserID an owner and the calling owner an
 // administrator, in one transaction.
 func (m *module) transfer(ctx context.Context, in transferInput) ([]Member, error) {
+	if err := signedIn(ctx); err != nil {
+		return []Member{}, err
+	}
 	a, err := needIn(ctx, m.db, user(ctx), in.ID, "owner")
 	if err != nil {
 		return []Member{}, err

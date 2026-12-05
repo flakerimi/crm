@@ -24,12 +24,12 @@ type Access struct {
 
 // The answers of a request in no workspace, or in one not the account's.
 const (
-	sayWhich    = "Say which workspace: put /w/<id> in front of /api, or send X-Workspace."
-	notYours    = "Choose a workspace you belong to."
-	twoNamed    = "The request names two workspaces; name one."
-	badHeader   = "X-Workspace is not a workspace's id; send a number such as 3."
-	roleTooLow  = "Your role in this workspace does not allow this."
-	onlyOwners  = "Only an owner appoints administrators and owners."
+	sayWhich   = "Say which workspace: put /w/<id> in front of /api, or send X-Workspace."
+	notYours   = "Choose a workspace you belong to."
+	twoNamed   = "The request names two workspaces; name one."
+	badHeader  = "X-Workspace is not a workspace's id; send a number such as 3."
+	roleTooLow = "Your role in this workspace does not allow this."
+	onlyOwners = "Only an owner appoints administrators and owners."
 )
 
 type prefixKey struct{}
@@ -42,23 +42,37 @@ var prefixed = regexp.MustCompile(`^/w/([0-9]{1,18})(/api(?:/.*)?)$`)
 // around every request, outside the API's own routing.
 func stripPrefix(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		m := prefixed.FindStringSubmatch(r.URL.Path)
-		if m == nil {
+		path, ctx := r.URL.Path, r.Context()
+		if m := prefixed.FindStringSubmatch(path); m != nil {
+			if id, err := strconv.ParseInt(m[1], 10, 64); err == nil && id > 0 {
+				path, ctx = m[2], context.WithValue(ctx, prefixKey{}, id)
+			}
+		}
+		// Version 1 is /api under /api/v1 (docs/api-v1.md), but for its live
+		// stream, a route of its own so that it is marked as streaming.
+		if path == v1 || strings.HasPrefix(path, v1+"/") {
+			w.Header().Set("API-Version", "1")
+			if path != v1Live {
+				path = "/api" + strings.TrimPrefix(path, v1)
+			}
+		}
+		if path == r.URL.Path {
 			next.ServeHTTP(w, r)
 			return
 		}
-		id, err := strconv.ParseInt(m[1], 10, 64)
-		if err != nil || id <= 0 {
-			next.ServeHTTP(w, r)
-			return
-		}
-		r2 := r.Clone(context.WithValue(r.Context(), prefixKey{}, id))
-		r2.URL.Path = m[2]
+		r2 := r.Clone(ctx)
+		r2.URL.Path = path
 		r2.URL.RawPath = ""
 		r2.RequestURI = r2.URL.RequestURI()
 		next.ServeHTTP(w, r2)
 	})
 }
+
+// v1 is where version 1 of the API is, and v1Live its live stream.
+const (
+	v1     = "/api/v1"
+	v1Live = "/api/v1/workspaces/live"
+)
 
 // memberGate lets a request with /w/<id> in front through only for a member
 // of <id>: a request with no session is a 401 and one of another account a
@@ -75,12 +89,17 @@ func (m *module) memberGate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		u, err := auth.Check(r, "workspaces:read")
+		c, err := resolve(r.Context(), m.db, r, "workspaces:read")
 		if err != nil {
 			warp.WriteError(w, r, err)
 			return
 		}
-		if _, err := needIn(r.Context(), m.db, u, ws, "viewer"); err != nil {
+		if c.cred != nil {
+			if c.cred.WorkspaceID != ws {
+				warp.WriteError(w, r, warp.Forbidden(notYours))
+				return
+			}
+		} else if _, err := needIn(r.Context(), m.db, c.user, ws, "viewer"); err != nil {
 			warp.WriteError(w, r, err)
 			return
 		}
@@ -122,23 +141,41 @@ func roleIn(ctx context.Context, db *data.DB, ws, user int64) (string, error) {
 	return role, err
 }
 
-// Need is the request's access in the workspace it names, when the account's
-// role there is at least role: a 400 when it names none, a 403 when the
-// account is not a member or its role is lower. The route must be guarded by
-// auth.Can, so the account is known.
-func Need(ctx context.Context, db *data.DB, role string) (Access, error) {
-	u, ok := auth.UserOf(ctx)
-	if !ok {
-		return Access{}, warp.Unauthorized("Sign in first.")
-	}
+// Need is the request's access in the workspace it names, to do what perm
+// (such as deals:read) names: for a person, whose role there must be at
+// least role, and whose token, when it reads only, does nothing above
+// viewer's; for an integration credential, in its own workspace, which must
+// have been given perm. It is a 400 when a person names no workspace, a 403
+// when the caller may not. The route must be guarded by guard or Guard.
+func Need(ctx context.Context, db *data.DB, role, perm string) (Access, error) {
+	c := callerOf(ctx)
 	ws, err := named(ctx, warp.Request(ctx))
 	if err != nil {
 		return Access{}, err
 	}
+	if c.cred != nil {
+		if ws != 0 && ws != c.cred.WorkspaceID {
+			return Access{}, warp.Forbidden(notYours)
+		}
+		if !c.cred.may(perm) {
+			return Access{}, warp.Forbidden(credCannot)
+		}
+		return Access{Workspace: c.cred.WorkspaceID, Role: "credential"}, nil
+	}
+	if c.user.ID == 0 {
+		return Access{}, warp.Unauthorized("Sign in first.")
+	}
 	if ws == 0 {
 		return Access{}, warp.BadRequest(sayWhich)
 	}
-	return needIn(ctx, db, u, ws, role)
+	a, err := needIn(ctx, db, c.user, ws, role)
+	if err != nil {
+		return a, err
+	}
+	if c.token != nil && c.token.Access == "read" && rank(role) > rank("viewer") {
+		return a, warp.Forbidden(readOnly)
+	}
+	return a, nil
 }
 
 // needIn is Need for workspace ws, named by the route itself.

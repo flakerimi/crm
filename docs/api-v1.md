@@ -90,7 +90,7 @@ An integration credential needs neither.
 
 ### Lists: pages, sorting, search and filters
 
-`list` takes `page` (from 1), `per_page` (1 to 100, 20 when not given), `sort` (a field, `-field` for descending), `q` (searched in the searchable fields) and `filter[<field>]=<value>` (each a filterable field), and answers:
+`list` takes `page` (from 1), `per_page` (1 to 100, 20 when not given; outside that, 422 on `per_page`), `sort` (a field, `-field` for descending), `q` (searched in the searchable fields) and `filter[<field>]=<value>` (each a filterable field), and answers:
 
 ```json
 {"items": [ ... ], "total": 42, "page": 1, "per_page": 20}
@@ -113,7 +113,7 @@ Each record has `id`, `created_at`, `updated_at` and `workspace_id`, which are s
 
 - Company: `name` (required, at most 120), `domain` (a URL), `industry`, `phone`, `address`.
 - Contact: `first_name` (required, at most 80), `last_name` (at most 80), `email` (an address), `phone`, `title`, `company_id` (a company of the workspace, or null), `company` (`{id, name}`, read-only), `notes`.
-- Deal: `title` (required, at most 160), `amount` (0 or more), `stage` (`lead`, `qualified`, `proposal`, `won`, `lost`), `close_date` (a date), `company_id`, `contact_id`, `company` and `contact` (read-only), `notes`, `won_at` (read-only: when it last became won, null when not known).
+- Deal: `title` (required, at most 160), `amount` (0 or more), `stage` (`lead`, `qualified`, `proposal`, `won`, `lost`), `close_date` (a date), `company_id`, `contact_id`, `company` and `contact` (read-only), `notes`, `won_at` (read-only: when it last became won, null when not known), `seen_stage` (read-only: the stage the server last saw, which tells a move into won from an edit of a deal won already; a client has no use for it).
 - Activity: `kind` (`note`, `call`, `email`, `meeting`), `subject` (required, at most 200), `body`, `due_at` (the follow-up), `done`, `contact_id`, `deal_id`, `contact` and `deal` (read-only).
 
 ## Errors
@@ -126,12 +126,12 @@ Every error answers one shape, with its status:
 
 | Status | `code` | When |
 | --- | --- | --- |
-| 400 | `bad_request` | the request is malformed: a query value of the wrong type, an unknown sort or filter, a body that is not JSON, no workspace named |
+| 400 | `bad_request` | the request is malformed: a query value of the wrong type (`page=zero`), an unknown sort or filter, a body that is not JSON, no workspace named |
 | 401 | `unauthorized` | no session or token, or one that is not valid |
 | 403 | `forbidden` | the role or credential does not allow it, or the workspace is not the caller's |
 | 404 | `not_found` | no such record in the workspace (a record of another workspace is answered the same way) |
 | 409 | `conflict` | the change conflicts with the data: a record still linked from others, a duplicate |
-| 422 | `validation` | a field breaks its rule; `fields` names each, by its JSON name, with what to fix |
+| 422 | `validation` | a field of the body or the query breaks its rule (`per_page=101`); `fields` names each, by its JSON name, with what to fix |
 | 413 | `too_large` | the body is over the limit |
 | 415 | `unsupported_media_type` | a body that is not `application/json` |
 | 429 | `rate_limited` | the rate limit; `Retry-After` says when to try again |
