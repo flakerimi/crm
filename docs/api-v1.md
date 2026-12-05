@@ -2,7 +2,7 @@
 
 This is the contract of row `crm-api-v1` (plan `crm-workspaces`): the API a phone app and an integration use.
 It builds on `docs/workspaces.md`, whose rules (workspaces, roles, scoping) it does not repeat.
-Runnable examples are in `docs/examples/`; `go test ./app/apiv1` runs each against a server of its own.
+Runnable examples are in `docs/examples/`; `go test ./app/workspaces -run V1` runs each against a server of its own, beside the tests that pin this contract (`app/workspaces/apiv1_test.go`).
 
 ## Address and version
 
@@ -10,7 +10,7 @@ Every route of version 1 is under `/api/v1`, and is the route of the same name u
 Every answer under `/api/v1` carries the header `API-Version: 1`.
 Version 1 changes only by additions: a new route, a new optional input, a new field in an answer.
 Anything else (a field renamed, removed or retyped, a route removed, a rule tightened) is version 2, under `/api/v2`, while `/api/v1` keeps working.
-The shapes below are pinned by `app/apiv1`'s tests.
+The shapes below are pinned by `app/workspaces/apiv1_test.go`.
 The web keeps calling `/api` and is not held to this contract.
 
 ## Signing in
@@ -37,7 +37,8 @@ The account's app role (Warp's) plays no part, so a person invited into a worksp
 
 - `Token` is `{id, name, prefix, access, created_at, expires_at, seen_at, revoked_at, state}`, `state` one of `active`, `revoked`, `expired`; `name` is 1 to 60 characters (the device), `access` is `full` or `read`, `days` is 1 to 365, 90 when 0.
 - A revoked or expired token, or one of an account removed, is 401 `This token is not valid.`, at once.
-- A token reaches the four resources, stats, live, `current_token` and `end_token`, and the workspace routes that read (`list`, `current`, `select`, `members`, `invitations`, `credentials`). Every change of a workspace, its members, invitations, credentials or tokens, and accepting an invitation, needs the session: through a token it is 403 `Do this signed in, not with a token.`. `/api/v1/auth` knows no such token (401).
+- A token reaches the four resources, stats, live, `current_token` and `end_token`, and three workspace routes that read: `list`, `current` and `members`. Everything else needs the session, and through a token is 403 `Do this signed in, not with a token.`: every change of a workspace, its members, invitations, credentials or tokens, accepting an invitation, `select` (a phone names the workspace of each request, and keeps no preference on the account), and listing invitations, credentials or tokens. `/api/v1/auth` knows no such token (401).
+- `end_token` is the one change a token makes, and every token may make it, `read` ones too: a device can always sign itself out.
 
 The phone signs in in three calls (`docs/examples/mobile-sign-in.sh`):
 
