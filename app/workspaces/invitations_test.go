@@ -247,3 +247,55 @@ func TestInvitationRaces(t *testing.T) {
 		}
 	}
 }
+
+// A change of invitations or members is decided by the actor's role as it is
+// when the change commits: an administrator demoted by a transfer or a role
+// change committed just before is refused, and nothing is written.
+func TestAuthorityIsReadWhereTheChangeCommits(t *testing.T) {
+	c := start(t)
+	a := owned(t, c)
+	admin, au := joined(t, c, a.ID, "administrator")
+	_, target := joined(t, c, a.ID, "viewer")
+	_, outsider := authtest.As(t, c, "viewer")
+	inv, _ := invite(t, c, a.ID, "pending@example.com", "viewer")
+	db := data.For(c.App)
+	demote := func() {
+		if _, err := db.Exec(t.Context(), `UPDATE memberships SET role = 'member' WHERE workspace_id = ? AND user_id = ?`, a.ID, au.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	promote := func() {
+		if _, err := db.Exec(t.Context(), `UPDATE memberships SET role = 'administrator' WHERE workspace_id = ? AND user_id = ?`, a.ID, au.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ws := "/api/workspaces/" + id(a.ID)
+	for name, send := range map[string]func() *warptest.Response{
+		"invite":        func() *warptest.Response { return admin.Post(ws+"/invitations", map[string]any{"email": "late@example.com", "role": "viewer"}) },
+		"revoke":        func() *warptest.Response { return admin.Delete(ws + "/invitations/" + id(inv.ID)) },
+		"add_member":    func() *warptest.Response { return admin.Post(ws+"/members", map[string]any{"email": outsider.Email, "role": "viewer"}) },
+		"update_member": func() *warptest.Response { return admin.Patch(ws+"/members/"+id(target.ID), map[string]any{"role": "member"}) },
+		"remove_member": func() *warptest.Response { return admin.Delete(ws + "/members/" + id(target.ID)) },
+	} {
+		promote()
+		clear := workspaces.SetBeforeWrite(demote)
+		if r := send(); r.Status != http.StatusForbidden {
+			t.Errorf("%s by an administrator demoted before it committed answered %d: %s", name, r.Status, r.Body)
+		}
+		clear()
+	}
+	got := strings.Join(states(c, a.ID), " ")
+	if got != "pending@example.com=pending" {
+		t.Errorf("the invitations are %s, want only the pending one", got)
+	}
+	var ms []workspaces.Member
+	c.Get(ws + "/members").Want(http.StatusOK).JSON(&ms)
+	for _, m := range ms {
+		if m.UserID == target.ID && m.Role != "viewer" {
+			t.Errorf("the target is %+v", m)
+		}
+	}
+	if len(ms) != 3 {
+		t.Errorf("members %+v", ms)
+	}
+}

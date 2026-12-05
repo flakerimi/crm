@@ -9,3 +9,14 @@ func SetHeartbeat(d time.Duration) func() {
 	heartbeat = d
 	return func() { heartbeat = was }
 }
+
+// SetBeforeWrite has fn run once, in the next invitation or membership
+// change, after its request is read and before its transaction begins: where
+// a demotion committed by another request lands. It returns what clears it.
+func SetBeforeWrite(fn func()) func() {
+	beforeWrite = func() {
+		beforeWrite = nil
+		fn()
+	}
+	return func() { beforeWrite = nil }
+}
