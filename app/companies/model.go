@@ -3,12 +3,17 @@
 // is yours to change.
 package companies
 
-import "github.com/flakerimi/weft/warp/data"
+import (
+	"github.com/flakerimi/weft/warp/data"
 
-// Company is one company. Its id and two times come from data.Record and are
-// set by the store.
+	"crm/app/workspaces"
+)
+
+// Company is one company of a workspace. Its id and two times come from
+// data.Record and its workspace from workspaces.In, set by the store.
 type Company struct {
 	data.Record
+	workspaces.In
 	Name     string `json:"name" warp:"required,max=120" data:"sort,search"`
 	Domain   string `json:"domain" warp:"url" data:"sort,search"`
 	Industry string `json:"industry" data:"sort,search"`

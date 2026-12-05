@@ -9,6 +9,8 @@ import (
 	"github.com/flakerimi/weft/warp/auth"
 	"github.com/flakerimi/weft/warp/data"
 	"github.com/flakerimi/weft/warp/events"
+
+	"crm/app/workspaces"
 )
 
 type module struct {
@@ -18,15 +20,14 @@ type module struct {
 
 func (*module) Name() string { return "deals" }
 
-// Register adds the six routes of the deals, each behind its permission:
-// deals:read to list, all and show, deals:create, deals:edit and
-// deals:delete; and GET /api/deals/stats, the pipeline the dashboard draws,
-// behind deals:read. It keeps won_at in step with the stage after every
+// Register adds the six routes of the deals, each acting in the workspace
+// the request names (docs/workspaces.md), and GET /api/deals/stats, the
+// pipeline of that workspace the dashboard draws, for any member of it. It keeps won_at in step with the stage after every
 // change of a deal.
 func (m *module) Register(app *warp.App) error {
 	m.db = data.For(app)
 	m.store = data.NewStore[Deal](m.db, "deals")
-	data.Resource(app, "/deals", m.store, data.PerAction(auth.Per("deals")))
+	workspaces.Resource(app, "/deals", m.store, workspaces.Table{Name: "deals", Singular: "deal", Title: "title"})
 	warp.Get(app, "/deals/stats", m.stats, warp.Name("stats"), auth.Can("deals:read"))
 	bus := events.For(app)
 	bus.On("deals.created", m.wonAt)

@@ -2,11 +2,12 @@
 // An island: the open and closed deals as a board, a column per stage in
 // pipeline order, each column's count and value at its head. A deal moves to
 // another stage by its Select, which saves at once; the board is read again
-// whenever a deal is made, changed or deleted (the deals topic of /api/live).
+// whenever a deal is made, changed or deleted (the workspace's live stream).
 // The board shows the newest 100 deals; the Deals page lists them all.
 import { computed, onMounted, ref } from 'vue'
-import { entityProblem, requireSession, sessionEnded, useLive, useSession } from '@weft/ui'
+import { entityProblem, requireSession, sessionEnded, useSession } from '@weft/ui'
 import { api, ApiError, type Deal } from '../.weft-types/api.ts'
+import { useWorkspaceLive } from '../workspace.ts'
 
 type Stage = Deal['stage']
 const stages: Stage[] = ['lead', 'qualified', 'proposal', 'won', 'lost']
@@ -77,7 +78,7 @@ onMounted(async () => {
   allowed.value = (await requireSession({ perm: 'deals:read' })) !== null
   await load()
 })
-useLive('deals', () => void load(), { onReset: () => void load() })
+useWorkspaceLive(['deals'], () => void load())
 </script>
 
 <template>

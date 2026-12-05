@@ -6,15 +6,26 @@
 // (DashboardScreen.vue is the front page's), and makes that its island.
 // Add a page to `items` when you add one to web/pages. The frame brings the
 // app's stylesheet (web/styles/app.css) and, in its header, the search.
+import { onMounted, ref } from 'vue'
 import type { NavItem } from '@weft/ui'
 import '../styles/app.css'
 import Launcher from './Launcher.vue'
 import SessionBar from './SessionBar.vue'
+import { openWorkspace, workspace, workspaceProblem } from '../workspace.ts'
 
 const props = defineProps<{
   /** The address of the page being drawn, which the sidebar marks. */
   current: string
+  /** A page of the account, not of a workspace (Account, Users): drawn without one. */
+  unscoped?: boolean
 }>()
+
+// A workspace's page is drawn once the tab knows its workspace, so every
+// call its content makes is scoped to it (web/workspace.ts).
+const ready = ref(props.unscoped === true)
+onMounted(async () => {
+  if (!props.unscoped) ready.value = (await openWorkspace()) !== null
+})
 
 const items: NavItem[] = [
   { label: 'Dashboard', to: '/', icon: 'layout-dashboard' },
@@ -30,10 +41,11 @@ const items: NavItem[] = [
 
 <template>
   <div data-weft-surface="app">
-    <AppShell :items="items" title="CRM">
+    <AppShell :items="items" :title="workspace ? `CRM · ${workspace.name}` : 'CRM'">
       <template #header><Launcher /></template>
       <template #actions><Island when="load" :component="SessionBar" /></template>
-      <slot />
+      <Alert v-if="!unscoped && workspaceProblem" tone="warning" :title="workspaceProblem" />
+      <slot v-if="ready" />
     </AppShell>
   </div>
 </template>

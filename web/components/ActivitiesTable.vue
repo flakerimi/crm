@@ -6,6 +6,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { requireSession, sessionEnded, useSession, useDateFields, wireTimeText, type DataTableFilter, type EntityFieldConfig, type TableColumn } from '@weft/ui'
 import { api, ApiError, schema, type Activity } from '../.weft-types/api.ts'
+import { useTemplateRef } from 'vue'
+import { useWorkspaceLive } from '../workspace.ts'
 import { choicesOf } from '../lookups.ts'
 
 // The session can end while the list is open (signed out in another tab):
@@ -51,6 +53,10 @@ const fields = computed<EntityFieldConfig[]>(() => [
   { name: 'contact_id', label: 'Contact', control: 'select', items: contactsOptions.value },
   { name: 'deal_id', label: 'Deal', control: 'select', items: dealsOptions.value },
 ])
+
+// Read the page again, quietly, as the workspace's activities change.
+const table = useTemplateRef<{ refresh: (o?: { quiet?: boolean }) => unknown }>('table')
+useWorkspaceLive(['activities'], () => void table.value?.refresh({ quiet: true }))
 </script>
 
 <template>
@@ -60,7 +66,7 @@ const fields = computed<EntityFieldConfig[]>(() => [
       :schema="schema.ActivityInput"
       :columns="columns"
       perm="activities"
-      live="activities"
+      ref="table"
       :filter-defs="filterDefs"
       :fields="fields"
       name="activity"

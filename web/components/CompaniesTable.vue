@@ -5,6 +5,8 @@
 // wrote it; it is yours to change.
 import { sessionEnded, type EntityFieldConfig, type TableColumn } from '@weft/ui'
 import { api, ApiError, schema, type Company } from '../.weft-types/api.ts'
+import { useTemplateRef } from 'vue'
+import { useWorkspaceLive } from '../workspace.ts'
 
 // The session can end while the list is open (signed out in another tab):
 // the next page, sort or search is a 401, so the session is asked again
@@ -26,6 +28,10 @@ const fields: EntityFieldConfig[] = [
   { name: 'phone', label: 'Phone' },
   { name: 'address', label: 'Address', control: 'textarea' },
 ]
+
+// Read the page again, quietly, as the workspace's companies change.
+const table = useTemplateRef<{ refresh: (o?: { quiet?: boolean }) => unknown }>('table')
+useWorkspaceLive(['companies'], () => void table.value?.refresh({ quiet: true }))
 </script>
 
 <template>
@@ -35,7 +41,7 @@ const fields: EntityFieldConfig[] = [
       :schema="schema.CompanyInput"
       :columns="columns"
       perm="companies"
-      live="companies"
+      ref="table"
       :fields="fields"
       name="company"
       caption="Companies"

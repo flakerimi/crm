@@ -6,12 +6,15 @@ import (
 	"time"
 
 	"github.com/flakerimi/weft/warp/data"
+
+	"crm/app/workspaces"
 )
 
 // Deal is one deal. Its id and two times come from data.Record and are set by
 // the store.
 type Deal struct {
 	data.Record
+	workspaces.In
 	Title     string     `json:"title" warp:"required,max=160" data:"sort,search"`
 	Amount    float64    `json:"amount" warp:"min=0" data:"sort"`
 	Stage     string     `json:"stage" warp:"required,enum=lead|qualified|proposal|won|lost" data:"sort,filter"`
@@ -29,4 +32,12 @@ type Deal struct {
 	// won from an edit of a deal that was won already. Empty on a deal from
 	// before the app kept it.
 	SeenStage string `json:"seen_stage" warp:"readonly"`
+}
+
+// Links is the deal's relations, which name records of its workspace.
+func (d *Deal) Links() []workspaces.Link {
+	return []workspaces.Link{
+		{Field: "company_id", Table: "companies", Singular: "company", ID: d.CompanyID},
+		{Field: "contact_id", Table: "contacts", Singular: "contact", ID: d.ContactID},
+	}
 }

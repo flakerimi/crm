@@ -15,13 +15,15 @@ import (
 	"crm/app/companies"
 	"crm/app/contacts"
 	"crm/app/deals"
+	"crm/app/workspaces"
 )
 
 // Modules is the one list of the app's modules, in the order they start:
 // middleware first, so every line the others log is in its format; then the
 // database, since the login keeps its users in it, mail, which sends the
-// login's links, events and storage, the login, and live. weft scaffold adds
-// each resource it makes at the end.
+// login's links, events and storage, the login, live, and the workspaces,
+// which the four resources act in. weft scaffold adds each resource it makes
+// at the end.
 func Modules() []warp.Module {
 	return []warp.Module{
 		middleware.Module(),
@@ -31,6 +33,7 @@ func Modules() []warp.Module {
 		storage.Module(),
 		auth.Module(),
 		live.Module(),
+		workspaces.Module(),
 		companies.Module(),
 		contacts.Module(),
 		deals.Module(),

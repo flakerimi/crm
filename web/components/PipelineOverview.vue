@@ -4,8 +4,9 @@
 // activity is made, changed or deleted (the deals and activities topics of
 // /api/live). A visitor who is not signed in is sent to sign in and back.
 import { computed, onMounted, ref } from 'vue'
-import { entityProblem, requireSession, sessionEnded, useLive, useSession, type ChartSeries } from '@weft/ui'
+import { entityProblem, requireSession, sessionEnded, useSession, type ChartSeries } from '@weft/ui'
 import { api, ApiError, type PipelineStats } from '../.weft-types/api.ts'
+import { useWorkspaceLive } from '../workspace.ts'
 
 const stats = ref<PipelineStats | null>(null)
 const openActivities = ref<number | undefined>(undefined)
@@ -57,8 +58,7 @@ onMounted(async () => {
   readsActivities.value = allowed.value && can('activities:read')
   await load()
 })
-useLive('deals', () => void load(), { onReset: () => void load() })
-useLive('activities', () => void load(), { onReset: () => void load() })
+useWorkspaceLive(['deals', 'activities'], () => void load())
 
 const money = (v: number) => v.toLocaleString(undefined, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
 const title = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)

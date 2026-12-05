@@ -5,10 +5,12 @@ import (
 	"time"
 
 	"github.com/flakerimi/weft/warp"
+
+	"crm/app/workspaces"
 )
 
 // PipelineStats is the answer of GET /api/deals/stats: the pipeline the
-// dashboard draws, added up over every deal.
+// dashboard draws, added up over every deal of the request's workspace.
 type PipelineStats struct {
 	Deals        int          `json:"deals"`
 	OpenValue    float64      `json:"open_value"`
@@ -34,16 +36,21 @@ var (
 	open   = map[string]bool{"lead": true, "qualified": true, "proposal": true}
 )
 
-// stats adds the deals up in the database, by stage, over all of them. A
+// stats adds the deals of the request's workspace up in the database, by
+// stage. A
 // deal is won this month when won_at, the moment its stage became won, is in
 // this month (UTC) by the store's clock.
 func (m *module) stats(ctx context.Context, _ warp.None) (PipelineStats, error) {
+	a, err := workspaces.Need(ctx, m.db, "viewer")
+	if err != nil {
+		return PipelineStats{ByStage: []StageTotal{}}, err
+	}
 	s := PipelineStats{ByStage: make([]StageTotal, len(stages))}
 	at := map[string]int{}
 	for i, name := range stages {
 		s.ByStage[i].Stage, at[name] = name, i
 	}
-	rows, err := m.db.Query(ctx, `SELECT stage, COUNT(*), COALESCE(SUM(amount), 0) FROM deals GROUP BY stage`)
+	rows, err := m.db.Query(ctx, `SELECT stage, COUNT(*), COALESCE(SUM(amount), 0) FROM deals WHERE workspace_id = ? GROUP BY stage`, a.Workspace)
 	if err != nil {
 		return PipelineStats{}, err
 	}
@@ -73,7 +80,7 @@ func (m *module) stats(ctx context.Context, _ warp.None) (PipelineStats, error) 
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	// Times are kept as fixed-width RFC 3339 text in UTC, so the month's
 	// first moment in the same layout compares as text.
-	if err := m.db.QueryRow(ctx, `SELECT COUNT(*) FROM deals WHERE stage = 'won' AND won_at >= ?`, month.Format(storedTime)).Scan(&s.WonThisMonth); err != nil {
+	if err := m.db.QueryRow(ctx, `SELECT COUNT(*) FROM deals WHERE workspace_id = ? AND stage = 'won' AND won_at >= ?`, a.Workspace, month.Format(storedTime)).Scan(&s.WonThisMonth); err != nil {
 		return PipelineStats{}, err
 	}
 	return s, nil

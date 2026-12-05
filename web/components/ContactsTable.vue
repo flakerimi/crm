@@ -6,6 +6,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { requireSession, sessionEnded, useSession, type EntityFieldConfig, type TableColumn } from '@weft/ui'
 import { api, ApiError, schema, type Contact } from '../.weft-types/api.ts'
+import { useTemplateRef } from 'vue'
+import { useWorkspaceLive } from '../workspace.ts'
 import { choicesOf } from '../lookups.ts'
 
 // The session can end while the list is open (signed out in another tab):
@@ -42,6 +44,10 @@ const fields = computed<EntityFieldConfig[]>(() => [
   { name: 'company_id', label: 'Company', control: 'select', items: companiesOptions.value },
   { name: 'notes', label: 'Notes', control: 'textarea' },
 ])
+
+// Read the page again, quietly, as the workspace's contacts change.
+const table = useTemplateRef<{ refresh: (o?: { quiet?: boolean }) => unknown }>('table')
+useWorkspaceLive(['contacts'], () => void table.value?.refresh({ quiet: true }))
 </script>
 
 <template>
@@ -51,7 +57,7 @@ const fields = computed<EntityFieldConfig[]>(() => [
       :schema="schema.ContactInput"
       :columns="columns"
       perm="contacts"
-      live="contacts"
+      ref="table"
       :fields="fields"
       name="contact"
       label-key="first_name"

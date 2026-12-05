@@ -2,20 +2,20 @@ package contacts
 
 import (
 	"github.com/flakerimi/weft/warp"
-	"github.com/flakerimi/weft/warp/auth"
 	"github.com/flakerimi/weft/warp/data"
+
+	"crm/app/workspaces"
 )
 
 type module struct{}
 
 func (module) Name() string { return "contacts" }
 
-// Register adds the six routes of the contacts, each behind its permission:
-// contacts:read to list, all and show, contacts:create, contacts:edit and
-// contacts:delete.
+// Register adds the six routes of the contacts, each acting in the workspace
+// the request names, by the role the account has there (docs/workspaces.md).
 func (module) Register(app *warp.App) error {
 	store := data.NewStore[Contact](data.For(app), "contacts")
-	data.Resource(app, "/contacts", store, data.PerAction(auth.Per("contacts")))
+	workspaces.Resource(app, "/contacts", store, workspaces.Table{Name: "contacts", Singular: "contact", Title: "first_name"})
 	return nil
 }
 

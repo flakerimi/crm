@@ -6,7 +6,7 @@ import UsersPanel from './UsersPanel.vue'
 </script>
 
 <template>
-  <AppFrame current="/users">
+  <AppFrame current="/users" unscoped>
     <Page title="Users" description="Who has an account, and the invitations not yet taken.">
       <Section>
         <UsersPanel />

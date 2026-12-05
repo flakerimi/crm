@@ -2,20 +2,20 @@ package companies
 
 import (
 	"github.com/flakerimi/weft/warp"
-	"github.com/flakerimi/weft/warp/auth"
 	"github.com/flakerimi/weft/warp/data"
+
+	"crm/app/workspaces"
 )
 
 type module struct{}
 
 func (module) Name() string { return "companies" }
 
-// Register adds the six routes of the companies, each behind its permission:
-// companies:read to list, all and show, companies:create, companies:edit and
-// companies:delete.
+// Register adds the six routes of the companies, each acting in the workspace
+// the request names, by the role the account has there (docs/workspaces.md).
 func (module) Register(app *warp.App) error {
 	store := data.NewStore[Company](data.For(app), "companies")
-	data.Resource(app, "/companies", store, data.PerAction(auth.Per("companies")))
+	workspaces.Resource(app, "/companies", store, workspaces.Table{Name: "companies", Singular: "company", Title: "name"})
 	return nil
 }
 

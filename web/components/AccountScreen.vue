@@ -6,7 +6,7 @@ import AppFrame from './AppFrame.vue'
 </script>
 
 <template>
-  <AppFrame current="/account">
+  <AppFrame current="/account" unscoped>
     <Container style="--weft-page-max: 44rem">
       <Page title="Your account" description="Your name, password, sessions and API keys.">
         <Section>
