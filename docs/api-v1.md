@@ -1,0 +1,144 @@
+# CRM API, version 1
+
+This is the contract of row `crm-api-v1` (plan `crm-workspaces`): the API a phone app and an integration use.
+It builds on `docs/workspaces.md`, whose rules (workspaces, roles, scoping) it does not repeat.
+Runnable examples are in `docs/examples/`; `go test ./app/apiv1` runs each against a server of its own.
+
+## Address and version
+
+Every route of version 1 is under `/api/v1`, and is the route of the same name under `/api` with the same input and answer.
+Every answer under `/api/v1` carries the header `API-Version: 1`.
+Version 1 changes only by additions: a new route, a new optional input, a new field in an answer.
+Anything else (a field renamed, removed or retyped, a route removed, a rule tightened) is version 2, under `/api/v2`, while `/api/v1` keeps working.
+The shapes below are pinned by `app/apiv1`'s tests.
+The web keeps calling `/api` and is not held to this contract.
+
+## Signing in
+
+A caller is one of two kinds, sent as `Authorization: Bearer <token>`.
+
+### A person: a user token (the phone app)
+
+A user token is Warp's API key: `wk_<id>_<secret>`.
+It acts as its person, and only as far as that person may act now: the lower of the token's role and the person's app role, and in a workspace the person's current role there.
+A role changed or a membership removed counts on the token's next request, and an account removed ends every token it has.
+It reaches the four resources, stats, live and the workspace routes that read (`list`, `current`, `members`), never the account's sessions, password, invitations, other tokens, or a change of members.
+
+The phone signs in in three calls (`docs/examples/mobile-sign-in.sh`):
+
+1. `POST /api/v1/auth/login` with `{email, password}`, which answers the account and a session cookie;
+2. `POST /api/v1/auth/keys` with that cookie and `{name, role, days}` (`name` the device, `role` the person's app role or lower, `days` 1 to 365, 90 when 0), which answers the token once, in `secret`;
+3. `POST /api/v1/auth/logout` with the cookie; from then on the phone sends the token alone.
+
+`GET /api/v1/auth/keys` lists the person's tokens (never their secrets) and `DELETE /api/v1/auth/keys/{id}` revokes one, at once; both need the session, not a token, so a stolen token cannot keep itself alive.
+The app must run with `API_KEYS=on` (`.env`); with it off every token is refused (401).
+
+### A program: an integration credential
+
+An integration credential is the workspace's, not a person's: `crm_<id>_<secret>`, the secret 32 random bytes in base64url, kept as its SHA-256.
+It reaches only the workspace it was made in, only the actions it was given, and only the four resources (with stats and live for those it may read).
+It is made, listed and revoked by an administrator or owner of the workspace, signed in with a session (not with a token):
+
+| Name | Route | Takes | Answers |
+| --- | --- | --- | --- |
+| `credentials` | `GET /api/v1/workspaces/{id}/credentials` | | `[]Credential`, newest first |
+| `create_credential` | `POST /api/v1/workspaces/{id}/credentials` | `{name, actions, days}` | 201 `NewCredential`: the `Credential` and, once, `secret` |
+| `revoke_credential` | `DELETE /api/v1/workspaces/{id}/credentials/{credential_id}` | | 204 |
+
+- `Credential` is `{id, name, prefix, actions, created_by, created_at, expires_at, seen_at, revoked_by, revoked_at, state}`: `prefix` is `crm_<id>_` and the secret's first 4 characters, `created_by` and `revoked_by` are email addresses, and `state` is `active`, `revoked` or `expired`.
+- `actions` is a list of `<resource>:<action>`, the resource one of `companies`, `contacts`, `deals`, `activities` and the action one of `read`, `create`, `update`, `delete`; at least one, each at most once. `deals:read` also reads the deals' stats.
+- `name` is 1 to 60 characters; `days` is 1 to 365, 90 when 0.
+- A revoked or expired credential is refused at once, and stays in the list, with who revoked it and when, for the record; revoking one twice is 204.
+- A credential's secret is in no answer but `create_credential`'s, and in no log.
+
+A credential acts in its own workspace: the request needs no `X-Workspace` and no `/w/<id>`, and one naming another workspace is 403.
+An action it was not given is 403 `This credential cannot do that.`; a route outside the four resources, stats and live is 403 too.
+An unknown, revoked or expired credential is 401 `This credential is not valid.`.
+
+## Choosing a workspace
+
+A user token names the workspace of each request with `X-Workspace: <id>` (or `/w/<id>` in front of `/api/v1`), as `docs/workspaces.md` says; `GET /api/v1/workspaces` lists the person's workspaces and roles.
+An integration credential needs neither.
+
+## The four resources
+
+`/api/v1/companies`, `/api/v1/contacts`, `/api/v1/deals` and `/api/v1/activities` each have six routes:
+
+| Action | Route | Needs (person) | Needs (credential) |
+| --- | --- | --- | --- |
+| list | `GET /api/v1/<resource>` | viewer | `<resource>:read` |
+| all (a picker's choices) | `GET /api/v1/<resource>/all?q=` | viewer | `<resource>:read` |
+| show | `GET /api/v1/<resource>/{id}` | viewer | `<resource>:read` |
+| create | `POST /api/v1/<resource>` | member | `<resource>:create` |
+| update | `PATCH /api/v1/<resource>/{id}` (only the fields sent change) | member | `<resource>:update` |
+| remove | `DELETE /api/v1/<resource>/{id}` | administrator | `<resource>:delete` |
+
+`GET /api/v1/deals/stats` needs viewer, or `deals:read`.
+
+### Lists: pages, sorting, search and filters
+
+`list` takes `page` (from 1), `per_page` (1 to 100, 20 when not given), `sort` (a field, `-field` for descending), `q` (searched in the searchable fields) and `filter[<field>]=<value>` (each a filterable field), and answers:
+
+```json
+{"items": [ ... ], "total": 42, "page": 1, "per_page": 20}
+```
+
+`total` counts every record the query matches in the workspace; the last page is `ceil(total / per_page)`.
+
+| Resource | Sortable | Searched by `q` | Filterable |
+| --- | --- | --- | --- |
+| companies | name, domain, industry, phone | name, domain, industry, phone, address | |
+| contacts | first_name, last_name, email, phone, title, company_id | first_name, last_name, email, phone, title, notes | company_id |
+| deals | title, amount, stage, close_date, company_id, contact_id, won_at | title, notes | stage, company_id, contact_id |
+| activities | kind, subject, due_at, done, contact_id, deal_id | subject, body | kind, done, contact_id, deal_id |
+
+`id`, `created_at` and `updated_at` sort every resource. A field that is not sortable or filterable is 400 on `sort` or on `filter[<field>]`.
+
+### The records
+
+Each record has `id`, `created_at`, `updated_at` and `workspace_id`, which are set by the server and never read from a body; times are RFC 3339 in UTC.
+
+- Company: `name` (required, at most 120), `domain` (a URL), `industry`, `phone`, `address`.
+- Contact: `first_name` (required, at most 80), `last_name` (at most 80), `email` (an address), `phone`, `title`, `company_id` (a company of the workspace, or null), `company` (`{id, name}`, read-only), `notes`.
+- Deal: `title` (required, at most 160), `amount` (0 or more), `stage` (`lead`, `qualified`, `proposal`, `won`, `lost`), `close_date` (a date), `company_id`, `contact_id`, `company` and `contact` (read-only), `notes`, `won_at` (read-only: when it last became won, null when not known).
+- Activity: `kind` (`note`, `call`, `email`, `meeting`), `subject` (required, at most 200), `body`, `due_at` (the follow-up), `done`, `contact_id`, `deal_id`, `contact` and `deal` (read-only).
+
+## Errors
+
+Every error answers one shape, with its status:
+
+```json
+{"error": {"code": "validation", "message": "1 field needs attention.", "fields": {"title": "This is required."}}}
+```
+
+| Status | `code` | When |
+| --- | --- | --- |
+| 400 | `bad_request` | the request is malformed: a query value of the wrong type, an unknown sort or filter, a body that is not JSON, no workspace named |
+| 401 | `unauthorized` | no session or token, or one that is not valid |
+| 403 | `forbidden` | the role or credential does not allow it, or the workspace is not the caller's |
+| 404 | `not_found` | no such record in the workspace (a record of another workspace is answered the same way) |
+| 409 | `conflict` | the change conflicts with the data: a record still linked from others, a duplicate |
+| 422 | `validation` | a field breaks its rule; `fields` names each, by its JSON name, with what to fix |
+| 413 | `too_large` | the body is over the limit |
+| 415 | `unsupported_media_type` | a body that is not `application/json` |
+| 429 | `rate_limited` | the rate limit; `Retry-After` says when to try again |
+| 503 | `unavailable` | the server is busy or stopping; try again |
+
+## Live changes
+
+`GET /api/v1/workspaces/live?workspace=<id>` streams the workspace's changes as server-sent events (`docs/workspaces.md`, Live changes): `event: ready` on each connect, then `event: change` with `{workspace_id, resource, action, id}`.
+A credential streams its own workspace (`?workspace=` may be left out) and only the resources it may read; a user token, the workspaces the person belongs to.
+There is no replay: read the data again on every `ready`. Durable, signed deliveries to an address of your own are row `crm-webhooks`'s, which will add an example beside `subscribe-deals.sh`.
+
+## Examples
+
+Each reads `CRM_URL` (such as `http://localhost:8080`), `CRM_TOKEN` and, for a user token, `CRM_WORKSPACE`; each uses `curl` alone.
+
+- `docs/examples/mobile-sign-in.sh`: the phone's three calls, then the token's first list.
+- `docs/examples/list-contacts.sh`: every contact, page by page.
+- `docs/examples/create-activity.sh`: a meeting on a deal with a follow-up date.
+- `docs/examples/subscribe-deals.sh`: the deals' changes, as they happen.
+
+## Not in this row
+
+Webhooks (`crm-webhooks`) and the screens for credentials and tokens (`crm-ui-v13`).
