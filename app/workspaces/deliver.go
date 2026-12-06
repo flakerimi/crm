@@ -33,6 +33,7 @@ var (
 	webhookWaits  atomic.Pointer[[]time.Duration] // the waits after the first to the eighth failed attempt
 	webhookClient atomic.Pointer[http.Client]     // nil: the client that sends to public addresses alone
 	afterQueue    func() error                    // a test's failure after the queue, inside the change
+	beforeSettle  atomic.Pointer[func()]          // a test's pause between an attempt's answer and its record
 )
 
 func init() {
@@ -221,6 +222,9 @@ func (w *worker) send(ctx context.Context, id int64) error {
 		return err
 	}
 	o := w.attempt(ctx, url, secret, eventID, body)
+	if fn := beforeSettle.Load(); fn != nil {
+		(*fn)()
+	}
 	if ctx.Err() != nil {
 		return nil // the server is stopping: the lease brings it back
 	}

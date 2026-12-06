@@ -47,3 +47,10 @@ func SetAfterQueue(fn func() error) func() {
 	afterQueue = fn
 	return func() { afterQueue = nil }
 }
+
+// SetBeforeSettle has fn run in the worker after each attempt is answered
+// and before it is recorded; it returns what clears it.
+func SetBeforeSettle(fn func()) func() {
+	beforeSettle.Store(&fn)
+	return func() { beforeSettle.Store(nil) }
+}

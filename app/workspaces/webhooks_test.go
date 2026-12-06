@@ -439,6 +439,21 @@ func TestWebhookExamplesRun(t *testing.T) {
 	if out, err := run("verify-webhook.sh", append(s.body, ' '), env...); err == nil {
 		t.Errorf("verify-webhook.sh accepted a changed body: %q", out)
 	}
+
+	// A timestamp that is not a bounded decimal is refused before any sum,
+	// and an id header that is not the body's is refused.
+	for _, ts := range []string{"", "12abc", "-5", "0x10", "1e3", "08", "99999999999999999999", "$(date)", " 1"} {
+		bad := append([]string(nil), env...)
+		bad[2] = "WEBHOOK_TIMESTAMP=" + ts
+		if out, err := run("verify-webhook.sh", s.body, bad...); err == nil || strings.Contains(out, "syntax error") || strings.Contains(out, "value too great") {
+			t.Errorf("verify-webhook.sh with the timestamp %q: %v, %q", ts, err, out)
+		}
+	}
+	other := append([]string(nil), env...)
+	other[1] = "WEBHOOK_ID=evt_AAAAAAAAAAAAAAAAAAAAAAAAAA"
+	if out, err := run("verify-webhook.sh", s.body, other...); err == nil || strings.Contains(out, "ok ") {
+		t.Errorf("verify-webhook.sh accepted an id header that is not the body's: %q", out)
+	}
 }
 
 // A change that rolls back queues nothing: the event and its deliveries are
@@ -508,5 +523,55 @@ func TestWebhookURLChange(t *testing.T) {
 		if strings.Contains(d.URL+d.LastError, "s3cret") {
 			t.Errorf("a delivery shows an address's query: %+v", d)
 		}
+	}
+}
+
+// An attempt answered after its delivery was cancelled and replayed records
+// nothing: only the claim it was sent under may settle it. The first attempt
+// is held between its answer (500) and its record while the delivery is
+// cancelled by a new address and replayed; the replay's attempt is then its
+// first, and lands.
+func TestWebhookLateCompletionKeepsTheReplay(t *testing.T) {
+	c := start(t)
+	a := owned(t, c)
+	r := newReceiver(t)
+	webhooksOn(t, r)
+	r.status.Store(http.StatusInternalServerError)
+	answered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	t.Cleanup(workspaces.SetBeforeSettle(func() {
+		held := false
+		once.Do(func() { held = true })
+		if held {
+			close(answered)
+			<-release
+		}
+	}))
+	h := newWebhook(t, c, a.ID, r.srv.URL+"/old", []string{"contacts"}, []string{"created"})
+	c.Post(in(a.ID)+"/api/contacts", map[string]any{"first_name": "Ann"}).Want(http.StatusCreated)
+	select {
+	case <-answered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first attempt was not made")
+	}
+
+	// While it is held: a new address cancels it, and a replay makes it
+	// pending again, from its first attempt.
+	c.Patch(hooks(a.ID)+"/"+id(h.ID), map[string]any{"url": r.srv.URL + "/new"}).Want(http.StatusOK)
+	d := deliveriesOf(t, c, a.ID, h.ID, "").Items[0]
+	if d.State != "cancelled" {
+		t.Fatalf("after the new address: %+v", d)
+	}
+	r.status.Store(http.StatusOK)
+	c.Post(hooks(a.ID)+"/"+id(h.ID)+"/deliveries/"+id(d.ID)+"/replay", nil).Want(http.StatusAccepted)
+	close(release)
+
+	eventually(t, "the replay to land", func() bool { return deliveriesOf(t, c, a.ID, h.ID, "").Items[0].State == "delivered" })
+	got := deliveriesOf(t, c, a.ID, h.ID, "").Items[0]
+	if got.Attempts != 1 || got.LastStatus != 200 || got.LastError != "" {
+		t.Errorf("the late answer overwrote the replay: %+v", got)
+	}
+	if n := len(r.all()); n != 2 {
+		t.Errorf("the receiver got %d requests, want the first and the replay's", n)
 	}
 }
