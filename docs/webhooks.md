@@ -7,8 +7,9 @@ It builds on `docs/workspaces.md` and `docs/api-v1.md`, whose rules (workspaces,
 ## What is sent
 
 Every change of a company, contact, deal or activity that commits is one **event**: the workspace, the resource, the action (`created`, `updated` or `deleted`), the record's id, when it happened, and an id of its own, `evt_` and 26 random characters, which never changes.
-The event, and one **delivery** of it for each webhook of the workspace that chose that resource and that action, are written in the transaction of the change itself: a change that rolls back sends nothing, and a change that commits is sent even if the server stops the moment after.
+The event, and one **delivery** of it for each active webhook of the workspace that chose that resource and that action, are written in the transaction of the change itself: a change that rolls back sends nothing, and a change that commits is sent even if the server stops the moment after.
 Another workspace's webhooks never hear of it.
+A delivery is bound to the address its webhook had when the event happened: it is only ever sent there, a retry and a replay too.
 
 A delivery is a `POST` to the webhook's address, with `Content-Type: application/json`, `User-Agent: CRM-Webhooks/1` and the body:
 
@@ -62,16 +63,17 @@ Every route is under `/api/v1/workspaces/{id}` and needs an administrator or own
 
 - `Webhook` is `{id, url, resources, actions, active, created_by, created_at, updated_at, failing}`: `created_by` an email address, `failing` how many of its deliveries are `failed` now.
 - `url` is an `https://` address of at most 2000 characters, with a host and no user or password; `resources` is one or more of `companies`, `contacts`, `deals`, `activities`, and `actions` one or more of `created`, `updated`, `deleted`, each at most once. Anything else is 422 on its field.
-- A webhook made `active: false` gets no new deliveries; those it has go on. Made active again, it gets the events from then on, not those it missed: replay them.
-- `Delivery` is `{id, event: {id, type, resource, action, record_id, occurred_at}, state, attempts, last_status, last_error, next_at, delivered_at, created_at}`: `state` one of `pending`, `delivered`, `failed`, `cancelled`; `last_status` the last answer's status (0 when there was none); `last_error` a sentence, such as `The address answered 500.` or `No answer within 10 seconds.`, never the answer's body.
-- Replaying sets a delivery of any state but `pending` to `pending`, due now, its attempts from 0; a webhook removed has no replays (404).
+- A webhook made `active: false` gets no deliveries of the events while it is so; those it had go on. Made active again, it gets the events from then on: an event of the pause has no delivery, so there is nothing of it to replay.
+- A new `url` cancels the webhook's deliveries not yet made, which were bound to the old address, so no earlier event goes to the new one; each stays listed with its own address, and a replay of it goes there, not to the new one.
+- `Delivery` is `{id, url, event: {id, type, workspace_id, resource, action, record_id, occurred_at}, state, attempts, last_status, last_error, next_at, delivered_at, created_at}`: `url` the address it is bound to, shown without its query or fragment (`?…`); `state` one of `pending`, `delivered`, `failed`, `cancelled`; `last_status` the last answer's status (0 when there was none); `last_error` a sentence, such as `The address answered 500.` or `No answer within 10 seconds.`, never the answer's body.
+- Replay acts on a delivery that exists: it sets one of any state but `pending` to `pending`, due now, its attempts from 0, the same event and the same address. A webhook removed has no replays (404).
 - A webhook or delivery of another workspace is 404, as a record of one is.
 
 ## The audit
 
 Every change of a workspace's integration credentials and webhooks is an entry of its audit, written with the change: `{id, at, actor, action, target}`, `actor` the email address of the person who made it, `target` the credential's or webhook's id and name, prefix or address.
 The actions are `credential.created`, `credential.revoked`, `webhook.created`, `webhook.updated`, `webhook.secret_rotated`, `webhook.removed` and `delivery.replayed`; a delivery that ends `failed` is an entry too, `delivery.failed`, its actor `system`.
-No entry holds a secret.
+No entry holds a secret, and an address is written without its query or fragment, where a receiver's own token often is; no `last_error` holds the address at all.
 
 ## Examples
 
