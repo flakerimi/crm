@@ -1,6 +1,6 @@
 // Pure workspace state, role rules, invitation flow and live-stream coordination (docs/ui.md).
 // Kept free of generated-client imports so tests exercise tab isolation,
-// switching, reconnect ready refresh, role ceilings, invitations and recovery directly.
+// switching, a refresh on every ready, role ceilings, invitations and recovery directly.
 import { ref, type Ref } from 'vue'
 
 export type WorkspaceRole = 'owner' | 'administrator' | 'member' | 'viewer'
@@ -249,15 +249,12 @@ export function createWorkspaceController(deps: WorkspaceDeps): WorkspaceControl
     if (!deps.createEventSource) return
     const es = deps.createEventSource(`/api/workspaces/live?workspace=${encodeURIComponent(String(wsId))}`)
     source = es
-    let readyCount = 0
     es.addEventListener('ready', () => {
       if (source !== es || workspace.value?.id !== wsId) return
-      readyCount++
-      // Every reconnect sends ready with no replay; refresh all subscribers.
-      if (readyCount > 1) {
-        const synthetic: WorkspaceChange = { workspace_id: wsId, resource: '*', action: 'ready', id: 0 }
-        for (const l of [...listeners]) l.on(synthetic)
-      }
+      // Every connect sends ready with no replay: a view that loaded before
+      // the stream connected, or while it was down, reads again.
+      const synthetic: WorkspaceChange = { workspace_id: wsId, resource: '*', action: 'ready', id: 0 }
+      for (const l of [...listeners]) l.on(synthetic)
     })
     es.addEventListener('change', (ev) => {
       if (source !== es || typeof ev.data !== 'string') return
