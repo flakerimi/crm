@@ -27,6 +27,11 @@ type module struct {
 	invitations *data.Store[invitationRow]
 	tokens      *data.Store[tokenRow]
 	credentials *data.Store[credentialRow]
+	webhooks    *data.Store[webhookRow]
+	events      *data.Store[eventRow]
+	deliveries  *data.Store[deliveryRow]
+	audit       *data.Store[auditRow]
+	worker      *worker
 }
 
 // Module returns the module, for app/modules.go to list before the four
@@ -90,6 +95,7 @@ func (m *module) Register(app *warp.App) error {
 	m.invitationRoutes(app)
 	m.tokenRoutes(app)
 	m.credentialRoutes(app)
+	m.webhookRoutes(app)
 	m.bus.On("users.created", m.firstOwner)
 	return nil
 }
@@ -559,6 +565,22 @@ func (m *module) Start(ctx context.Context) error {
 		if _, err := m.db.Exec(ctx, `CREATE INDEX IF NOT EXISTS `+t+`_workspace ON `+t+` (workspace_id)`); err != nil {
 			return err
 		}
+	}
+	if _, err := m.db.Exec(ctx, `CREATE INDEX IF NOT EXISTS webhook_deliveries_due ON webhook_deliveries (state, next_at)`); err != nil {
+		return err
+	}
+	if m.worker == nil {
+		m.worker = startWorker(m.db)
+	}
+	return nil
+}
+
+// Stop ends the webhooks' worker; what it had not sent stays in the queue
+// for the next start.
+func (m *module) Stop(context.Context) error {
+	if m.worker != nil {
+		m.worker.Stop()
+		m.worker = nil
 	}
 	return nil
 }

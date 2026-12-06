@@ -194,7 +194,7 @@ func (m *module) createCredential(ctx context.Context, in credentialInput) (NewC
 			return err
 		}
 		out = NewCredential{Credential: r.view(a.User.Email, "", m.db.Now()), Secret: secret}
-		return nil
+		return record(ctx, m.db, in.ID, a.User.Email, "credential.created", fmt.Sprintf("credential %d %s (%s)", r.ID, r.Name, r.Prefix))
 	})
 	return out, err
 }
@@ -213,14 +213,19 @@ func (m *module) revokeCredential(ctx context.Context, in credentialID) (warp.No
 		if err != nil {
 			return err
 		}
-		res, err := m.db.Exec(ctx, `UPDATE integration_credentials SET revoked_at = COALESCE(revoked_at, ?), revoked_by = COALESCE(revoked_by, ?) WHERE id = ? AND workspace_id = ?`, m.db.Now().UTC().Format(storedTime), a.User.ID, in.CredentialID, in.ID)
+		var name, prefix string
+		var revoked *string
+		err = m.db.QueryRow(ctx, `SELECT name, prefix, revoked_at FROM integration_credentials WHERE id = ? AND workspace_id = ?`, in.CredentialID, in.ID).Scan(&name, &prefix, &revoked)
 		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
 			return warp.NotFound(fmt.Sprintf("No credential of this workspace has id %d.", in.CredentialID))
 		}
-		return nil
+		if revoked != nil {
+			return nil // revoked already: nothing changes, and nothing is recorded
+		}
+		if _, err := m.db.Exec(ctx, `UPDATE integration_credentials SET revoked_at = ?, revoked_by = ? WHERE id = ?`, m.db.Now().UTC().Format(storedTime), a.User.ID, in.CredentialID); err != nil {
+			return err
+		}
+		return record(ctx, m.db, in.ID, a.User.Email, "credential.revoked", fmt.Sprintf("credential %d %s (%s)", in.CredentialID, name, prefix))
 	})
 	return warp.None{}, err
 }

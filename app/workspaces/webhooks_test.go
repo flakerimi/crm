@@ -244,7 +244,8 @@ func TestWebhookOutageRestartRetryReplay(t *testing.T) {
 	c := startOn(t, path)
 	a := owned(t, c)
 	r := newReceiver(t)
-	webhooksOn(t, r)
+	// Two quick retries, then room for the restart before the third.
+	webhooksOn(t, r, 30*time.Millisecond, 30*time.Millisecond, 400*time.Millisecond)
 	h := newWebhook(t, c, a.ID, r.srv.URL, []string{"deals"}, []string{"updated"})
 	var d deals.Deal
 	c.Post(in(a.ID)+"/api/deals", map[string]any{"title": "Big", "stage": "lead"}).Want(http.StatusCreated).JSON(&d)
@@ -255,16 +256,19 @@ func TestWebhookOutageRestartRetryReplay(t *testing.T) {
 	if err := c.App.Stop(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	l := deliveriesOf(t, startOn(t, path), a.ID, h.ID, "") // a server to read with; its worker is the restart
-	if l.Total != 1 || l.Items[0].LastStatus != 503 || l.Items[0].LastError != "The address answered 503." || l.Items[0].DeliveredAt != nil {
-		t.Fatalf("before the receiver is back: %+v", l)
+
+	// The restart: the queue is in the database, and the new server's worker
+	// goes on with it, while the receiver is still down.
+	again := signIn(startOn(t, path), "owner@example.com")
+	n := len(r.all())
+	eventually(t, "a retry after the restart", func() bool { return len(r.all()) > n })
+	l := deliveriesOf(t, again, a.ID, h.ID, "")
+	if l.Total != 1 || l.Items[0].State != "pending" || l.Items[0].LastStatus != 503 || l.Items[0].LastError != "The address answered 503." || l.Items[0].DeliveredAt != nil {
+		t.Fatalf("while the receiver is down: %+v", l)
 	}
 
 	r.status.Store(http.StatusOK)
-	c = signIn(c, "owner@example.com")
-	again := startOn(t, path)
-	again = signIn(again, "owner@example.com")
-	eventually(t, "the delivery after the restart", func() bool {
+	eventually(t, "the delivery once the receiver is back", func() bool {
 		return deliveriesOf(t, again, a.ID, h.ID, "").Items[0].State == "delivered"
 	})
 	first := deliveriesOf(t, again, a.ID, h.ID, "").Items[0]
@@ -274,7 +278,7 @@ func TestWebhookOutageRestartRetryReplay(t *testing.T) {
 	if replayed.State != "pending" || replayed.Attempts != 0 || replayed.Event.ID != first.Event.ID {
 		t.Errorf("replayed %+v", replayed)
 	}
-	n := len(r.all())
+	n = len(r.all())
 	eventually(t, "the replay", func() bool { return len(r.all()) > n })
 
 	ids := map[string]bool{}
@@ -465,7 +469,7 @@ func TestWebhookURLChange(t *testing.T) {
 	c := start(t)
 	a := owned(t, c)
 	old, next := newReceiver(t), newReceiver(t)
-	webhooksOn(t, old)
+	webhooksOn(t, old, 30*time.Millisecond, 2*time.Second)
 	old.status.Store(http.StatusServiceUnavailable)
 	h := newWebhook(t, c, a.ID, old.srv.URL+"/in?token=s3cret-old", []string{"contacts"}, []string{"created"})
 	c.Post(in(a.ID)+"/api/contacts", map[string]any{"first_name": "Ann"}).Want(http.StatusCreated)

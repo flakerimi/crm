@@ -28,18 +28,17 @@ func SetBeforeWrite(fn func()) func() {
 // server's client, in place of the client that refuses addresses that are
 // not public; it returns what puts the default back.
 func SetWebhookClient(c *http.Client) func() {
-	was := webhookClient
-	webhookClient = c
-	return func() { webhookClient = was }
+	was := webhookClient.Swap(c)
+	return func() { webhookClient.Store(was) }
 }
 
 // SetWebhookPace makes the worker look for due deliveries every poll and
 // wait waits between attempts, for a test that cannot wait minutes; it
 // returns what puts both back.
 func SetWebhookPace(poll time.Duration, waits ...time.Duration) func() {
-	wasPoll, wasWaits := webhookPoll, webhookWaits
-	webhookPoll, webhookWaits = poll, waits
-	return func() { webhookPoll, webhookWaits = wasPoll, wasWaits }
+	wasPoll := webhookPoll.Swap(int64(poll))
+	wasWaits := webhookWaits.Swap(&waits)
+	return func() { webhookPoll.Store(wasPoll); webhookWaits.Store(wasWaits) }
 }
 
 // SetAfterQueue has fn run inside each change's transaction right after its

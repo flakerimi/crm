@@ -122,10 +122,16 @@ func Resource[T any, P Scoped[T]](app *warp.App, path string, store *data.Store[
 			return v, err
 		}
 		*P(&v).workspace() = a.Workspace
-		if err := sameWorkspace(ctx, db, a.Workspace, &v, nil); err != nil {
-			return v, err
-		}
-		if err := store.Create(ctx, &v); err != nil {
+		err = db.Tx(ctx, func(ctx context.Context) error {
+			if err := sameWorkspace(ctx, db, a.Workspace, &v, nil); err != nil {
+				return err
+			}
+			if err := store.Create(ctx, &v); err != nil {
+				return err
+			}
+			return queue(ctx, db, a.Workspace, t.Name, t.Singular, "created", recordID(&v))
+		})
+		if err != nil {
 			return v, err
 		}
 		emit(ctx, a.Workspace, "created", recordID(&v))
@@ -149,11 +155,14 @@ func Resource[T any, P Scoped[T]](app *warp.App, path string, store *data.Store[
 			if err := sameWorkspace(ctx, db, a.Workspace, &in.Body, sent); err != nil {
 				return err
 			}
-			out, err = store.Update(ctx, in.ID, &in.Body, sent)
-			if err == nil {
-				emit(ctx, a.Workspace, "updated", in.ID)
+			if out, err = store.Update(ctx, in.ID, &in.Body, sent); err != nil {
+				return err
 			}
-			return err
+			if err := queue(ctx, db, a.Workspace, t.Name, t.Singular, "updated", in.ID); err != nil {
+				return err
+			}
+			emit(ctx, a.Workspace, "updated", in.ID)
+			return nil
 		})
 		return out, err
 	}, read, warp.Name("update"))
@@ -168,6 +177,9 @@ func Resource[T any, P Scoped[T]](app *warp.App, path string, store *data.Store[
 				return err
 			}
 			if err := store.Delete(ctx, in.ID); err != nil {
+				return err
+			}
+			if err := queue(ctx, db, a.Workspace, t.Name, t.Singular, "deleted", in.ID); err != nil {
 				return err
 			}
 			emit(ctx, a.Workspace, "deleted", in.ID)
