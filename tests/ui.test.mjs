@@ -313,13 +313,61 @@ test('integrations logic: choices, address check, who manages, replay and state 
 
 test('integrations and settings screens use the landed API routes, not placeholders', () => {
   const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8')
-  const integrations = read('web/components/IntegrationsScreen.vue')
+  const integrations = read('web/components/IntegrationsPanel.vue')
   for (const call of ['credentials', 'createCredential', 'revokeCredential', 'webhooks', 'createWebhook', 'updateWebhook', 'rotateWebhookSecret', 'removeWebhook', 'webhookDeliveries', 'replayDelivery', 'audit'])
-    assert.match(integrations, new RegExp(`api\\.workspaces\\.${call}\\(`), `IntegrationsScreen does not call api.workspaces.${call}`)
+    assert.match(integrations, new RegExp(`api\\.workspaces\\.${call}\\(`), `IntegrationsPanel does not call api.workspaces.${call}`)
   assert.doesNotMatch(integrations, /not active on this server yet|will appear here once configured/, 'placeholder text left')
   assert.match(integrations, /canManageIntegrations\(/, 'controls are gated by the workspace role')
   assert.match(integrations, /not shown again/i, 'a secret is said to be shown once')
   const settings = read('web/components/SettingsScreen.vue')
   assert.match(settings, /api\.workspaces\.tokens\(/, 'Settings lists the signed-in devices')
   assert.match(settings, /api\.workspaces\.revokeToken\(/, 'Settings signs a device out')
+})
+
+test('workspace screens keep their state in a panel mounted under the keyed workspace slot', () => {
+  const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8')
+  for (const name of ['Members', 'Integrations', 'Notifications']) {
+    const screen = read(`web/components/${name}Screen.vue`)
+    const panel = read(`web/components/${name}Panel.vue`)
+    assert.match(screen, /<AppFrame\b/, `${name}Screen draws AppFrame`)
+    assert.match(screen, new RegExp(`<${name}Panel\\b`), `${name}Screen puts ${name}Panel in the frame's slot`)
+    assert.doesNotMatch(screen, /\bapi\.|\bref\(|onMounted/, `${name}Screen holds no workspace state`)
+    assert.doesNotMatch(panel, /<AppFrame\b/, `${name}Panel is drawn inside the frame, not around it`)
+  }
+})
+
+test('a workspace query in the URL is applied once: opening again neither reloads nor undoes a switch', async () => {
+  const wsMod = await import('../web/workspace-core.ts')
+  let lists = 0
+  const bases = []
+  const streams = []
+  const ctl = wsMod.createWorkspaceController({
+    list: async () => {
+      lists++
+      return [
+        { id: 1, name: 'Main', role: 'owner', current: true },
+        { id: 2, name: 'Second', role: 'owner', current: false },
+      ]
+    },
+    select: async (id) => ({ id, name: id === 1 ? 'Main' : 'Second', role: 'owner', current: true }),
+    create: async () => { throw new Error('unused') },
+    update: async () => { throw new Error('unused') },
+    setBase: (url) => bases.push(url),
+    storage: null,
+    createEventSource: (url) => {
+      const s = { url, closed: false, addEventListener() {}, close() { this.closed = true } }
+      streams.push(s)
+      return s
+    },
+  })
+  assert.equal((await ctl.open('?workspace=1')).id, 1)
+  assert.equal((await ctl.open('?workspace=1')).id, 1)
+  assert.equal((await ctl.open('?workspace=1')).id, 1)
+  assert.equal(lists, 1, 'the same query does not list the workspaces again')
+  assert.equal(streams.length, 1, 'the same query does not reopen the live stream')
+  assert.deepEqual(bases, ['', '/w/1'], 'the base is not dropped while views read')
+  await ctl.switchTo(2, '/integrations')
+  assert.equal((await ctl.open('?workspace=1')).id, 2, 'a stale query does not undo a switch')
+  assert.equal((await ctl.open('?workspace=2')).id, 2)
+  ctl.dispose()
 })
