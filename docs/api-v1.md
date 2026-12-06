@@ -149,7 +149,7 @@ Every error answers one shape, with its status:
 
 `GET /api/v1/workspaces/live?workspace=<id>` streams the workspace's changes as server-sent events (`docs/workspaces.md`, Live changes): `event: ready` on each connect, then `event: change` with `{workspace_id, resource, action, id}`.
 A credential streams its own workspace (`?workspace=` may be left out) and only the changes of resources it may read; a user token, the workspaces the person belongs to. At each heartbeat (25 seconds) the stream checks its caller again: a credential or token revoked or expired, or a membership removed, ends it.
-There is no replay: read the data again on every `ready`. Durable, signed deliveries to an address of your own are row `crm-webhooks`'s, which will add an example beside `subscribe-deals.sh`.
+There is no replay: read the data again on every `ready`. For durable, signed deliveries to an address of your own, kept until they arrive, use a webhook (`docs/webhooks.md`).
 
 ## Examples
 
@@ -162,4 +162,4 @@ Each reads `CRM_URL` (such as `http://localhost:8080`), `CRM_TOKEN` and, for a u
 
 ## Not in this row
 
-Webhooks (`crm-webhooks`) and the screens for credentials and tokens (`crm-ui-v13`).
+The screens for credentials and tokens (`crm-ui-v13`). Webhooks are `docs/webhooks.md`.
