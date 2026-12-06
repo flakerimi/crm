@@ -312,6 +312,7 @@ export function createWorkspaceController(deps: WorkspaceDeps): WorkspaceControl
         return null
       }
       applyActive(chosen)
+      appliedQuery = searchQuery
       return chosen
     } catch (e) {
       const st = statusOf(e)
@@ -323,8 +324,13 @@ export function createWorkspaceController(deps: WorkspaceDeps): WorkspaceControl
     }
   }
 
+  // The URL query this tab has already chosen by: a page's views each open the
+  // workspace, and the same query must not drop the base, list again and
+  // reconnect the stream for every one of them, nor undo a later switch.
+  let appliedQuery: string | undefined
+
   function open(searchQuery?: string): Promise<WorkspaceView | null> {
-    if (workspace.value && !searchQuery) return Promise.resolve(workspace.value)
+    if (workspace.value && (!searchQuery || searchQuery === appliedQuery)) return Promise.resolve(workspace.value)
     opening ??= loadAndPick(searchQuery).finally(() => {
       opening = null
     })
