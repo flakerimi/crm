@@ -1,44 +1,81 @@
 <script setup vapor lang="ts">
-// In every page's header: who is signed in, as one button that opens a menu
-// with the account, the users, for those who may see them, and signing out;
-// or a link to sign in. Pages are built with no session, so the server draws
-// nothing here and the browser asks.
+// Header account popover (crm-ui v13): signed-in user's name, email and
+// workspace role, links to Profile (/account), Settings (/settings), Workspace
+// members (/members), Sign out, and the Light / Dark appearance RadioGroup.
 import { computed, ref } from 'vue'
-import { useSession, type MenuItem } from '@weft/ui'
+import { useSession } from '@weft/ui'
+import { useAppearance, type ColorScheme } from '../theme.ts'
+import { workspace } from '../workspace.ts'
 
-const { session, signOut, can } = useSession()
-// Why signing out did not happen, such as a server out of reach: the visitor
-// is still signed in, and is told so.
+const { session, signOut } = useSession()
+const { scheme, setScheme } = useAppearance()
+const open = ref(false)
 const problem = ref('')
+
+const schemeChoices = [
+  { label: 'Light', value: 'light' },
+  { label: 'Dark', value: 'dark' },
+]
 
 async function leave() {
   problem.value = await signOut()
 }
 
-const menu = computed<MenuItem[][]>(() => [
-  [{ label: 'Your account', icon: 'user', to: '/account' }, ...(can('users:read') ? [{ label: 'Users', icon: 'users', to: '/users' }] : [])],
-  [{ label: 'Sign out', icon: 'log-out', onSelect: () => void leave() }],
-])
+function onSchemeChange(val: string | number | null) {
+  if (val === 'light' || val === 'dark') setScheme(val as ColorScheme)
+}
 
-// On /login, /setup and the pages that ask for or use a mailed link there is
-// nothing to come back to, and a link from /login would wrap its own next in
-// another one.
+const displayName = computed(() => session.user?.name || session.user?.email || 'Account')
+const roleLabel = computed(() => {
+  const r = workspace.value?.role
+  return r ? r.charAt(0).toUpperCase() + r.slice(1) : ''
+})
+
 const signIn = computed(() => {
-  if (typeof location === 'undefined' || ['/login', '/setup', '/register', '/forgot', '/password'].includes(location.pathname)) return ''
+  if (typeof location === 'undefined' || ['/login', '/setup', '/register', '/forgot', '/password', '/invitation'].includes(location.pathname)) return ''
   return `/login?next=${encodeURIComponent(location.pathname + location.search)}`
 })
 </script>
 
 <template>
-  <Stack direction="row" :gap="3" align="center">
+  <Stack direction="row" :gap="2" align="center">
     <template v-if="session.user">
       <span v-if="problem" role="alert">{{ problem }}</span>
-      <DropdownMenu :items="menu" placement="bottom-end">
-        <Button class="dash-who" variant="ghost" tone="neutral" size="sm" trailing-icon="chevron-down">
-          <Avatar :name="session.user.email" size="sm" />
-          <span class="dash-who__address">{{ session.user.email }}</span>
+      <Popover v-model:open="open" title="Account" placement="bottom-end">
+        <Button class="dash-who" variant="ghost" tone="neutral" size="sm" :aria-label="`${displayName} account`">
+          <Avatar :name="displayName" size="sm" />
+          <span class="dash-who__address">{{ displayName }}</span>
         </Button>
-      </DropdownMenu>
+        <template #content="{ close }">
+          <div class="crm-popover-panel">
+            <Stack :gap="3">
+              <Stack :gap="1">
+                <strong>{{ displayName }}</strong>
+                <span class="crm-eyebrow">{{ session.user.email }}</span>
+                <Stack v-if="workspace" direction="row" :gap="2" align="center">
+                  <Badge :label="`${workspace.name} · ${roleLabel}`" variant="soft" />
+                </Stack>
+              </Stack>
+              <Divider />
+              <Stack :gap="2">
+                <Link to="/account" @click="close()">Profile</Link>
+                <Link to="/settings" @click="close()">Settings</Link>
+                <Link to="/members" @click="close()">Workspace members</Link>
+              </Stack>
+              <Divider />
+              <RadioGroup
+                :model-value="scheme"
+                legend="Appearance"
+                orientation="horizontal"
+                :items="schemeChoices"
+                @update:model-value="onSchemeChange"
+              />
+              <Divider />
+              <Button label="Sign out" icon="log-out" variant="soft" tone="neutral" size="sm" @click="leave" />
+            </Stack>
+          </div>
+        </template>
+      </Popover>
     </template>
     <Link v-else-if="!session.loading && !session.problem && signIn" :to="signIn">Sign in</Link>
   </Stack>

@@ -1,6 +1,4 @@
 <script setup vapor lang="ts">
-// The screen of /activities, and its one island: the frame, and
-// ActivitiesTable inside it.
 import AppFrame from './AppFrame.vue'
 import ActivitiesTable from './ActivitiesTable.vue'
 </script>
@@ -8,6 +6,12 @@ import ActivitiesTable from './ActivitiesTable.vue'
 <template>
   <AppFrame current="/activities">
     <Page title="Activities">
+      <template #header>
+        <Stack :gap="1">
+          <Link to="/" class="crm-back">‹ Overview</Link>
+          <h1>Activities</h1>
+        </Stack>
+      </template>
       <Section>
         <ActivitiesTable />
       </Section>

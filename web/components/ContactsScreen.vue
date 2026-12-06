@@ -1,6 +1,4 @@
 <script setup vapor lang="ts">
-// The screen of /contacts, and its one island: the frame, and
-// ContactsTable inside it.
 import AppFrame from './AppFrame.vue'
 import ContactsTable from './ContactsTable.vue'
 </script>
@@ -8,6 +6,12 @@ import ContactsTable from './ContactsTable.vue'
 <template>
   <AppFrame current="/contacts">
     <Page title="Contacts">
+      <template #header>
+        <Stack :gap="1">
+          <Link to="/" class="crm-back">‹ Overview</Link>
+          <h1>Contacts</h1>
+        </Stack>
+      </template>
       <Section>
         <ContactsTable />
       </Section>

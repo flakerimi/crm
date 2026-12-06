@@ -1,6 +1,4 @@
 <script setup vapor lang="ts">
-// The screen of /companies, and its one island: the frame, and
-// CompaniesTable inside it.
 import AppFrame from './AppFrame.vue'
 import CompaniesTable from './CompaniesTable.vue'
 </script>
@@ -8,6 +6,12 @@ import CompaniesTable from './CompaniesTable.vue'
 <template>
   <AppFrame current="/companies">
     <Page title="Companies">
+      <template #header>
+        <Stack :gap="1">
+          <Link to="/" class="crm-back">‹ Overview</Link>
+          <h1>Companies</h1>
+        </Stack>
+      </template>
       <Section>
         <CompaniesTable />
       </Section>

@@ -1,43 +1,368 @@
-/* The dashboard's own look, over Weft's components: how a title, a figure's
-   small print and a name in a table are set. The frame brings it to every
-   signed-in page. Only --weft-* tokens, each with a fallback, so the app
-   takes any theme, light or dark. */
+/* Juniper CRM (crm-ui v13): warm paper/wash surfaces, berry-crimson primary,
+   regular-weight stage-board heading, and narrow-screen layout with zero
+   horizontal page scroll. Every rule uses --weft-* tokens with fallbacks. */
 
-/* A page's title may say what it covers in a second, quieter part. */
-.dash-title span {
-  color: var(--weft-color-text-muted, #71717a);
+:where(:root, [data-weft-scheme="light"]) {
+  color-scheme: light;
+  --weft-color-bg: #faf6f4;
+  --weft-color-surface: #ffffff;
+  --weft-color-surface-raised: #ffffff;
+  --weft-color-border: #e8e2df;
+  --weft-color-text: #252220;
+  --weft-color-text-muted: #645c59;
+  --weft-color-primary: #ba264e;
+  --weft-color-primary-soft: #ffedf1;
+  --weft-color-primary-fg: #ffffff;
+  --weft-color-primary-text: #9e1e41;
+  --weft-color-primary-hover: #a52044;
+  --weft-color-primary-active: #8f1b3b;
+  --weft-color-focus: #ba264e;
+  --weft-radius-control: 12px;
+  --weft-radius-card: 16px;
+  --weft-radius-panel: 20px;
+  --weft-font-sans: "Nunito Sans", Inter, system-ui, sans-serif;
 }
 
-/* Small print beside a figure: counts, sums, dates. In the mono face, so
-   digits line up down a column. */
+:where([data-weft-scheme="dark"]) {
+  color-scheme: dark;
+  --weft-color-bg: #262221;
+  --weft-color-surface: #332d2b;
+  --weft-color-surface-raised: #3d3533;
+  --weft-color-border: #514844;
+  --weft-color-text: #fff8f4;
+  --weft-color-text-muted: #c9bdb8;
+  --weft-color-primary: #ff91ab;
+  --weft-color-primary-soft: #4b3039;
+  --weft-color-primary-fg: #262221;
+  --weft-color-primary-text: #ffaec1;
+  --weft-color-primary-hover: #ffa3b9;
+  --weft-color-primary-active: #ff7d9c;
+  --weft-color-focus: #ff91ab;
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(:root:not([data-weft-scheme="light"])) {
+    color-scheme: dark;
+    --weft-color-bg: #262221;
+    --weft-color-surface: #332d2b;
+    --weft-color-surface-raised: #3d3533;
+    --weft-color-border: #514844;
+    --weft-color-text: #fff8f4;
+    --weft-color-text-muted: #c9bdb8;
+    --weft-color-primary: #ff91ab;
+    --weft-color-primary-soft: #4b3039;
+    --weft-color-primary-fg: #262221;
+    --weft-color-primary-text: #ffaec1;
+    --weft-color-primary-hover: #ffa3b9;
+    --weft-color-primary-active: #ff7d9c;
+    --weft-color-focus: #ff91ab;
+  }
+}
+
+/* Brand mark in the sidebar and narrow header. */
+.crm-brand {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--weft-space-2, 8px);
+  color: var(--weft-color-primary, #ba264e);
+  font-size: 1.375rem;
+  font-weight: var(--weft-weight-title, 700);
+  letter-spacing: -0.04em;
+  text-decoration: none;
+  min-inline-size: 0;
+}
+
+.crm-brand__sub {
+  color: var(--weft-color-text-muted, #645c59);
+  font-size: 0.8125rem;
+  font-weight: var(--weft-weight-body, 400);
+  letter-spacing: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crm-header-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--weft-space-2, 8px);
+  flex: 1;
+  min-inline-size: 0;
+}
+
+/* Pill search trigger in the frame header. */
+.weft-button.launcher {
+  justify-content: flex-start;
+  flex: 1;
+  max-inline-size: 24rem;
+  min-inline-size: 0;
+  border-radius: var(--weft-radius-panel, 20px);
+  background: var(--weft-color-surface, #ffffff);
+  color: var(--weft-color-text-muted, #645c59);
+  font-weight: var(--weft-weight-body, 400);
+}
+
+.launcher .weft-button__content {
+  flex: 1;
+  min-inline-size: 0;
+  gap: var(--weft-space-1, 4px);
+}
+
+.launcher__words {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+
+/*Eyebrow above page headings (Workspace · Weekday, Date) and muted back links. */
+.crm-eyebrow {
+  color: var(--weft-color-text-muted, #645c59);
+  font-size: 0.875rem;
+}
+
+.crm-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--weft-space-1, 4px);
+  color: var(--weft-color-text-muted, #645c59);
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+/* Overview stat cards: the lead metric card carries the soft berry wash. */
+.crm-metrics > :first-child {
+  background: var(--weft-color-primary-soft, #ffedf1);
+}
+
+/* Agreed crm-ui v13 detail: regular-weight heading on Recent deals by stage. */
+.crm-board-heading,
+.crm-board-section .weft-section__title {
+  font-weight: var(--weft-weight-body, 400);
+}
+
+/* Horizontal-scroll stage board: scrolls inside its own box so the page never overflows horizontally. */
+.crm-kanban {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(13.5rem, 1fr);
+  gap: var(--weft-space-3, 12px);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  padding-block-end: var(--weft-space-2, 8px);
+  min-inline-size: 0;
+}
+
+.crm-stage-col {
+  min-inline-size: 0;
+  min-block-size: 10rem;
+  padding: var(--weft-space-3, 12px);
+  border-radius: var(--weft-radius-card, 16px);
+  border: var(--weft-border-width, 1px) solid var(--weft-color-border, #e8e2df);
+  background: var(--weft-color-surface, #ffffff);
+  scroll-snap-align: start;
+}
+
+.crm-stage-col__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--weft-space-2, 8px);
+  margin-block-end: var(--weft-space-3, 12px);
+}
+
+.crm-stage-col__title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: var(--weft-weight-heading, 600);
+}
+
+.crm-ticket {
+  display: grid;
+  gap: var(--weft-space-1, 4px);
+  padding: var(--weft-space-3, 12px);
+  border-radius: var(--weft-radius-control, 12px);
+  border: var(--weft-border-width, 1px) solid var(--weft-color-border, #e8e2df);
+  border-inline-start: var(--weft-border-width-strong, 2px) solid var(--weft-color-primary, #ba264e);
+  background: var(--weft-color-bg, #faf6f4);
+  min-inline-size: 0;
+}
+
+.crm-ticket[data-stage="lead"] {
+  border-inline-start-color: var(--weft-color-warning, #d97706);
+}
+
+.crm-ticket[data-stage="qualified"] {
+  border-inline-start-color: var(--weft-color-primary, #ba264e);
+}
+
+.crm-ticket[data-stage="proposal"] {
+  border-inline-start-color: var(--weft-color-info, #0284c7);
+}
+
+.crm-ticket[data-stage="won"] {
+  border-inline-start-color: var(--weft-color-success, #16a34a);
+}
+
+.crm-ticket[data-stage="lost"] {
+  border-inline-start-color: var(--weft-color-border, #e8e2df);
+}
+
+.crm-ticket__amount {
+  font-family: var(--weft-font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weft-weight-heading, 600);
+}
+
+/* Agenda rows on Overview and Notifications. */
+.crm-agenda-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--weft-space-3, 12px);
+  padding: var(--weft-space-3, 12px);
+  border-radius: var(--weft-radius-control, 12px);
+  border: var(--weft-border-width, 1px) solid var(--weft-color-border, #e8e2df);
+  border-inline-start: var(--weft-border-width-strong, 2px) solid var(--weft-color-primary, #ba264e);
+  background: var(--weft-color-surface, #ffffff);
+  min-inline-size: 0;
+}
+
+.crm-agenda-time {
+  font-family: var(--weft-font-mono, ui-monospace, monospace);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--weft-color-text-muted, #645c59);
+  white-space: nowrap;
+}
+
+/* Linked record cards and detail fact tiles. */
+.crm-facts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: var(--weft-space-3, 12px);
+}
+
+.crm-record-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--weft-space-3, 12px);
+}
+
+.crm-record-card {
+  display: grid;
+  gap: var(--weft-space-1, 4px);
+  padding: var(--weft-space-4, 16px);
+  border-radius: var(--weft-radius-card, 16px);
+  border: var(--weft-border-width, 1px) solid var(--weft-color-border, #e8e2df);
+  border-block-start: var(--weft-border-width-strong, 2px) solid var(--weft-color-primary, #ba264e);
+  background: var(--weft-color-surface, #ffffff);
+  min-inline-size: 0;
+}
+
+.crm-member-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--weft-space-3, 12px);
+  padding: var(--weft-space-4, 16px);
+  border-radius: var(--weft-radius-card, 16px);
+  border: var(--weft-border-width, 1px) solid var(--weft-color-border, #e8e2df);
+  background: var(--weft-color-surface, #ffffff);
+  min-inline-size: 0;
+}
+
+.crm-fact {
+  padding: var(--weft-space-4, 16px);
+  border-radius: var(--weft-radius-card, 16px);
+  border: var(--weft-border-width, 1px) solid var(--weft-color-border, #e8e2df);
+  background: var(--weft-color-surface, #ffffff);
+  min-inline-size: 0;
+}
+
+.crm-fact__label {
+  color: var(--weft-color-text-muted, #645c59);
+  font-size: 0.8125rem;
+}
+
+.crm-fact__value {
+  margin-block-start: var(--weft-space-1, 4px);
+  font-size: 1.25rem;
+  font-weight: var(--weft-weight-heading, 600);
+  overflow-wrap: anywhere;
+}
+
+/* Prevent wide tables and forms from causing horizontal viewport scroll. */
+.weft-app-shell__main,
+.weft-data-table {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.weft-data-table .weft-table-wrap,
+.crm-table-scroll {
+  overflow-x: auto;
+  max-inline-size: 100%;
+}
+
 .dash-meta {
   font-family: var(--weft-font-mono, ui-monospace, monospace);
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
-  color: var(--weft-color-text-muted, #71717a);
+  color: var(--weft-color-text-muted, #645c59);
 }
 
-/* The search in the header: as wide as a field, since it stands for one. */
-.weft-button.launcher {
-  justify-content: flex-start;
-  min-inline-size: min(17rem, 40vw);
-  color: var(--weft-color-text-muted, #71717a);
-  font-weight: 400;
-}
-.launcher .weft-button__content { flex: 1; gap: var(--weft-space-1, 0.25rem); }
-.launcher__words { flex: 1; text-align: start; }
-
-/* A name in a table is a link, and looks like a name until the pointer is on it. */
 a.weft-link.dash-name {
   color: inherit;
-  font-weight: 500;
+  font-weight: var(--weft-weight-heading, 600);
   text-decoration: none;
 }
-a.weft-link.dash-name:hover { text-decoration: underline; }
 
-/* Who is signed in: on a narrow screen the picture says it. */
+a.weft-link.dash-name:hover {
+  color: var(--weft-color-primary, #ba264e);
+}
+
+.crm-popover-panel {
+  inline-size: min(20rem, 88vw);
+}
+
+.crm-access {
+  min-block-size: 100dvh;
+  background: var(--weft-color-bg, #faf6f4);
+  color: var(--weft-color-text, #252220);
+  padding-block: var(--weft-space-6, 24px);
+}
+
 @media (max-width: 639.98px) {
-  .weft-button.launcher { min-inline-size: 0; }
+  .weft-app-shell__header {
+    flex-wrap: wrap;
+    row-gap: var(--weft-space-2, 8px);
+  }
+
+  .weft-app-shell__actions {
+    margin-inline-start: auto;
+  }
+
+  .weft-app-shell__header-main {
+    order: 3;
+    flex: 1 1 100%;
+  }
+
+  .weft-button.launcher {
+    max-inline-size: none;
+  }
+
   .launcher .weft-kbd,
-  .dash-who__address { display: none; }
+  .dash-who__address,
+  .crm-help-label {
+    display: none;
+  }
+
+  .crm-kanban {
+    grid-auto-columns: min(76vw, 15rem);
+  }
 }

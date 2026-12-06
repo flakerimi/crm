@@ -1,13 +1,18 @@
 <script setup vapor lang="ts">
-// An island: the open and closed deals as a board, a column per stage in
-// pipeline order, each column's count and value at its head. A deal moves to
-// another stage by its Select, which saves at once; the board is read again
-// whenever a deal is made, changed or deleted (the workspace's live stream).
-// The board shows the newest 100 deals; the Deals page lists them all.
-import { computed, onMounted, ref } from 'vue'
-import { entityProblem, requireSession, sessionEnded, useSession } from '@weft/ui'
-import { api, ApiError, type Deal } from '../.weft-types/api.ts'
-import { useWorkspaceLive } from '../workspace.ts'
+// Interactive 5-stage kanban board (/pipeline): scrolls horizontally inside its
+// own region so narrow viewports never scroll horizontally, gates stage edits
+// on the tab's workspace role, and refreshes on workspace live events.
+import { computed, onMounted, ref, watch } from 'vue'
+import { entityProblem } from '@weft/ui'
+import { api, type Deal } from '../.weft-types/api.ts'
+import { canInWorkspace, handleWorkspaceError, useWorkspaceLive, workspaceEpoch } from '../workspace.ts'
+
+const props = withDefaults(
+  defineProps<{
+    refreshToken?: number
+  }>(),
+  { refreshToken: 0 },
+)
 
 type Stage = Deal['stage']
 const stages: Stage[] = ['lead', 'qualified', 'proposal', 'won', 'lost']
@@ -18,9 +23,9 @@ const money = (v: number) => v.toLocaleString(undefined, { style: 'currency', cu
 const deals = ref<Deal[] | null>(null)
 const total = ref(0)
 const problem = ref('')
-const allowed = ref(false)
 const moving = ref<number | null>(null)
-const { can } = useSession()
+
+const canEdit = computed(() => canInWorkspace('edit'))
 
 const columns = computed(() =>
   stages.map((stage) => {
@@ -29,28 +34,25 @@ const columns = computed(() =>
   }),
 )
 
-function failed(e: unknown) {
-  if (e instanceof ApiError && e.status === 401) void sessionEnded()
-  else problem.value = entityProblem(e, new Set()).message
-}
-
-// One read at a time: a change that comes during a read asks for one more.
 let reading = false
 let again = false
+
 async function load() {
-  if (!allowed.value) return
   if (reading) {
     again = true
     return
   }
   reading = true
+  const startEpoch = workspaceEpoch.value
   try {
     const l = await api.deals.list({ per_page: 100, sort: '-updated_at' })
+    if (startEpoch !== workspaceEpoch.value) return
     deals.value = l.items
     total.value = l.total
     problem.value = ''
   } catch (e) {
-    failed(e)
+    if (startEpoch !== workspaceEpoch.value) return
+    if (!handleWorkspaceError(e)) problem.value = entityProblem(e, new Set()).message
   } finally {
     reading = false
     if (again) {
@@ -61,58 +63,65 @@ async function load() {
 }
 
 async function move(deal: Deal, stage: unknown) {
-  if (stage === deal.stage || !stages.includes(stage as Stage)) return
+  if (!canEdit.value || stage === deal.stage || !stages.includes(stage as Stage)) return
   moving.value = deal.id
+  const startEpoch = workspaceEpoch.value
   try {
     const saved = await api.deals.update(deal.id, { stage: stage as Stage })
+    if (startEpoch !== workspaceEpoch.value) return
     deals.value = (deals.value ?? []).map((d) => (d.id === saved.id ? saved : d))
     problem.value = ''
   } catch (e) {
-    failed(e)
+    if (!handleWorkspaceError(e)) problem.value = entityProblem(e, new Set()).message
   } finally {
     moving.value = null
   }
 }
 
-onMounted(async () => {
-  allowed.value = (await requireSession({ perm: 'deals:read' })) !== null
-  await load()
+onMounted(() => {
+  void load()
 })
-useWorkspaceLive(['deals'], () => void load())
+
+watch(() => props.refreshToken, () => {
+  void load()
+})
+
+useWorkspaceLive(['deals'], () => {
+  void load()
+})
 </script>
 
 <template>
-  <Guard perm="deals:read">
-    <Stack :gap="4">
-      <Alert v-if="problem" tone="danger" :title="problem" />
-      <Alert v-if="deals && total > deals.length" tone="neutral" :title="`The board shows the ${deals.length} deals changed last, of ${total}.`" />
-      <EmptyState v-if="deals && deals.length === 0" title="No deals yet" description="Add one on the Deals page and it appears here in its stage." />
-      <Grid v-else :cols="{ narrow: 1, regular: 3, wide: 5 }">
-        <Card v-for="col in columns" :key="col.stage" as="section">
-          <template #header>{{ title(col.stage) }}</template>
-          <template #actions><Badge :label="`${col.items.length} · ${money(col.value)}`" /></template>
-          <Stack :gap="3">
-            <Card v-for="deal in col.items" :key="deal.id" as="article" :padding="3">
-              <Stack :gap="2">
-                <Link :to="`/deals/${deal.id}`" standalone>{{ deal.title }}</Link>
-                <Badge :label="money(deal.amount)" />
-                <Badge v-if="deal.company" :label="deal.company.name" />
-                <Select
-                  v-if="can('deals:edit')"
-                  :model-value="deal.stage"
-                  :items="stageItems"
-                  size="sm"
-                  :loading="moving === deal.id"
-                  :disabled="moving === deal.id"
-                  @update:model-value="(v: unknown) => move(deal, v)"
-                />
-                <Badge v-else :label="title(deal.stage)" />
-              </Stack>
-            </Card>
-          </Stack>
-        </Card>
-      </Grid>
-    </Stack>
-    <template #loading><Skeleton height="16rem" /></template>
-  </Guard>
+  <Stack :gap="4">
+    <Alert v-if="problem" tone="danger" :title="problem" />
+    <Alert v-if="deals && total > deals.length" tone="neutral" :title="`Showing the ${deals.length} most recently updated deals of ${total}.`" />
+    <Skeleton v-if="!deals && !problem" height="14rem" />
+    <EmptyState v-else-if="deals && deals.length === 0" icon="kanban" title="No deals yet" description="Add a deal on the Deals page and move it across stages here." />
+    <div v-else class="crm-kanban" tabindex="0" role="region" aria-label="Recent deals by stage">
+      <section v-for="col in columns" :key="col.stage" class="crm-stage-col">
+        <div class="crm-stage-col__head">
+          <h3 class="crm-stage-col__title">{{ title(col.stage) }}</h3>
+          <Badge :label="`${col.items.length} · ${money(col.value)}`" variant="soft" />
+        </div>
+        <Stack v-if="col.items.length > 0" :gap="3">
+          <article v-for="deal in col.items" :key="deal.id" class="crm-ticket" :data-stage="col.stage">
+            <Link :to="`/deals/${deal.id}`" class="dash-name">{{ deal.title }}</Link>
+            <Link v-if="deal.company" :to="`/companies/${deal.company.id}`" class="crm-eyebrow">{{ deal.company.name }}</Link>
+            <span class="crm-ticket__amount">{{ money(deal.amount) }}</span>
+            <Select
+              v-if="canEdit"
+              :model-value="deal.stage"
+              :items="stageItems"
+              size="sm"
+              :loading="moving === deal.id"
+              :disabled="moving === deal.id"
+              @update:model-value="(v: unknown) => move(deal, v)"
+            />
+            <Badge v-else :label="title(deal.stage)" variant="outline" tone="neutral" />
+          </article>
+        </Stack>
+        <p v-else class="crm-eyebrow">No recent deals</p>
+      </section>
+    </div>
+  </Stack>
 </template>

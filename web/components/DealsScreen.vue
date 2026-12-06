@@ -1,6 +1,4 @@
 <script setup vapor lang="ts">
-// The screen of /deals, and its one island: the frame, and
-// DealsTable inside it.
 import AppFrame from './AppFrame.vue'
 import DealsTable from './DealsTable.vue'
 </script>
@@ -8,6 +6,15 @@ import DealsTable from './DealsTable.vue'
 <template>
   <AppFrame current="/deals">
     <Page title="Deals">
+      <template #header>
+        <Stack :gap="1">
+          <Link to="/" class="crm-back">‹ Overview</Link>
+          <h1>Deals</h1>
+        </Stack>
+      </template>
+      <template #actions>
+        <Button to="/pipeline" label="Board view" icon="kanban" variant="outline" tone="neutral" size="sm" />
+      </template>
       <Section>
         <DealsTable />
       </Section>

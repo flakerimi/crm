@@ -1,49 +1,67 @@
 <script setup vapor lang="ts">
-// An island on /deals: the deals from the server, searched, sorted, filtered
-// and paged there, through DataTable, which makes, changes and deletes them
-// in its dialog with the rules the server has. weft scaffold wrote it; it is
-// yours to change.
-import { computed, onMounted, ref } from 'vue'
-import { requireSession, sessionEnded, useSession, useDateFields, wireTimeText, type DataTableFilter, type EntityFieldConfig, type TableColumn } from '@weft/ui'
-import { api, ApiError, schema, type Deal } from '../.weft-types/api.ts'
-import { useTemplateRef } from 'vue'
-import { useWorkspaceLive } from '../workspace.ts'
-import { choicesOf } from '../lookups.ts'
+// Workspace-scoped deals table: links deal, company and contact pages, gates
+// CRUD on the tab's workspace role, and refreshes on workspace live events.
+import { computed, onMounted, ref, useTemplateRef } from 'vue'
+import { useDateFields, wireTimeText, type DataTableFilter, type EntityFieldConfig, type TableColumn } from '@weft/ui'
+import { api, schema, type Deal } from '../.weft-types/api.ts'
+import { workspaceChoices } from '../lookups.ts'
+import { canInWorkspace, handleWorkspaceError, useWorkspaceLive, workspaceEpoch } from '../workspace.ts'
 
-// The session can end while the list is open (signed out in another tab):
-// the next page, sort or search is a 401, so the session is asked again
-// and the visitor sent to sign in and back.
-function listFailed(e: unknown) {
-  if (e instanceof ApiError && e.status === 401) void sessionEnded()
-}
-
-// The choices of each relation, the records' names from /all.
-// Each is asked only with its own permission; see lookups.ts.
-const { can } = useSession()
-const companiesOptions = ref<{ label: string; value: number }[]>([])
-const contactsOptions = ref<{ label: string; value: number }[]>([])
-onMounted(async () => {
-  // Asked only once the visitor is known to read the deals.
-  if (!(await requireSession({ perm: 'deals:read' }))) return
-  companiesOptions.value = await choicesOf(can, 'companies:read', () => api.companies.all())
-  contactsOptions.value = await choicesOf(can, 'contacts:read', () => api.contacts.all())
-})
-
-// The dialog's date and time controls: a DatePicker, and an InputTime beside it.
 useDateFields()
 
-const number = (v: unknown) => (v == null ? '' : (v as number).toLocaleString())
+const table = useTemplateRef<{ refresh(opts?: { quiet?: boolean }): Promise<void> }>('table')
+const companiesOptions = ref<{ label: string; value: number }[]>([])
+const contactsOptions = ref<{ label: string; value: number }[]>([])
+
+async function loadChoices() {
+  const epoch = workspaceEpoch.value
+  const [co, ct] = await Promise.all([
+    workspaceChoices(() => api.companies.all()),
+    workspaceChoices(() => api.contacts.all()),
+  ])
+  if (epoch !== workspaceEpoch.value) return
+  companiesOptions.value = co
+  contactsOptions.value = ct
+}
+
+onMounted(() => {
+  void loadChoices()
+})
+
+useWorkspaceLive(['deals', 'companies', 'contacts'], () => {
+  void loadChoices()
+  void table.value?.refresh({ quiet: true })
+})
+
+const resource = computed(() => ({
+  list: api.deals.list,
+  create: canInWorkspace('create') ? api.deals.create : undefined,
+  update: canInWorkspace('edit') ? api.deals.update : undefined,
+  remove: canInWorkspace('delete') ? api.deals.remove : undefined,
+}))
+
+const money = (v: unknown) => (v == null ? '' : (v as number).toLocaleString(undefined, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }))
 
 const columns: TableColumn<Deal>[] = [
-  { key: 'title', label: 'Title', sortable: true, rowHeader: true },
-  { key: 'amount', label: 'Amount', sortable: true, align: 'end', format: number },
-  { key: 'stage', label: 'Stage', sortable: true },
-  { key: 'close_date', label: 'Close date', sortable: true, format: (v) => wireTimeText(v, 'date') },
+  { key: 'title', label: 'Deal', sortable: true, rowHeader: true },
   { key: 'company_id', label: 'Company', sortable: true, format: (_, row) => row.company?.name ?? '' },
+  { key: 'stage', label: 'Stage', sortable: true },
+  { key: 'amount', label: 'Value', sortable: true, align: 'end', format: money },
+  { key: 'close_date', label: 'Close date', sortable: true, format: (v) => wireTimeText(v, 'date') },
   { key: 'contact_id', label: 'Contact', sortable: true, format: (_, row) => row.contact?.name ?? '' },
 ]
 const filterDefs: DataTableFilter[] = [
-  { key: 'stage', label: 'Stage', items: [{ label: 'Lead', value: 'lead' }, { label: 'Qualified', value: 'qualified' }, { label: 'Proposal', value: 'proposal' }, { label: 'Won', value: 'won' }, { label: 'Lost', value: 'lost' }] },
+  {
+    key: 'stage',
+    label: 'Stage',
+    items: [
+      { label: 'Lead', value: 'lead' },
+      { label: 'Qualified', value: 'qualified' },
+      { label: 'Proposal', value: 'proposal' },
+      { label: 'Won', value: 'won' },
+      { label: 'Lost', value: 'lost' },
+    ],
+  },
 ]
 const fields = computed<EntityFieldConfig[]>(() => [
   { name: 'title', label: 'Title' },
@@ -54,36 +72,34 @@ const fields = computed<EntityFieldConfig[]>(() => [
   { name: 'contact_id', label: 'Contact', control: 'select', items: contactsOptions.value },
   { name: 'notes', label: 'Notes', control: 'textarea' },
 ])
-
-// Read the page again, quietly, as the workspace's deals change.
-const table = useTemplateRef<{ refresh: (o?: { quiet?: boolean }) => unknown }>('table')
-useWorkspaceLive(['deals'], () => void table.value?.refresh({ quiet: true }))
 </script>
 
 <template>
-  <Guard perm="deals:read">
-    <DataTable
-      :resource="api.deals"
-      :schema="schema.DealInput"
-      :columns="columns"
-      perm="deals"
-      ref="table"
-      :filter-defs="filterDefs"
-      :fields="fields"
-      name="deal"
-      label-key="title"
-      caption="Deals"
-      empty-title="No deals"
-      empty-description="Make one with New deal, or change the search."
-      @error="listFailed"
-    >
-      <template #title-cell="{ row }">
-        <Link :to="`/deals/${row.id}`">{{ row.title }}</Link>
-      </template>
-      <template #stage-cell="{ row }">
-        <Badge v-if="row.stage" :label="row.stage" variant="soft" />
-      </template>
-    </DataTable>
-    <template #loading><Skeleton height="12rem" /></template>
-  </Guard>
+  <DataTable
+    ref="table"
+    :resource="resource"
+    :schema="schema.DealInput"
+    :columns="columns"
+    :filter-defs="filterDefs"
+    :fields="fields"
+    name="deal"
+    label-key="title"
+    caption="Deals"
+    empty-title="No deals"
+    empty-description="Add a deal and advance it through lead, qualified, proposal, won or lost."
+    @error="handleWorkspaceError"
+  >
+    <template #title-cell="{ row }">
+      <Link :to="`/deals/${row.id}`" class="dash-name">{{ row.title }}</Link>
+    </template>
+    <template #company_id-cell="{ row }">
+      <Link v-if="row.company" :to="`/companies/${row.company.id}`">{{ row.company.name }}</Link>
+    </template>
+    <template #contact_id-cell="{ row }">
+      <Link v-if="row.contact" :to="`/contacts/${row.contact.id}`">{{ row.contact.name }}</Link>
+    </template>
+    <template #stage-cell="{ row }">
+      <Badge v-if="row.stage" :label="row.stage" variant="soft" />
+    </template>
+  </DataTable>
 </template>

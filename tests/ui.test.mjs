@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-test('agreed crm-ui v13 pages exist for sidebar, header tools and settings', () => {
+test('agreed crm-ui v13 pages exist for sidebar, header tools, invitations and settings', () => {
   const requiredPages = [
     'web/pages/index.vue',
     'web/pages/pipeline/index.vue',
@@ -23,6 +23,7 @@ test('agreed crm-ui v13 pages exist for sidebar, header tools and settings', () 
     'web/pages/notifications.vue',
     'web/pages/settings.vue',
     'web/pages/help.vue',
+    'web/pages/invitation.vue',
   ]
   for (const rel of requiredPages) {
     assert.equal(fs.existsSync(path.join(root, rel)), true, `missing page ${rel}`)
@@ -47,7 +48,7 @@ test('signed-in components use workspace live stream and workspace role gating r
   }
 })
 
-test('workspace state selects by URL query, then tab sessionStorage, then server current, and isolates switches', async () => {
+test('workspace state selects by URL query, then tab sessionStorage, then server current, isolates switches, and refreshes on reconnect ready', async () => {
   const wsMod = await import('../web/workspace-core.ts')
   const bases = []
   const selected = []
@@ -66,7 +67,7 @@ test('workspace state selects by URL query, then tab sessionStorage, then server
       list.push(fn)
       this.listeners.set(type, list)
     }
-    emit(type, payload) {
+    emit(type, payload = {}) {
       for (const fn of this.listeners.get(type) ?? []) {
         fn({ data: JSON.stringify(payload) })
       }
@@ -147,17 +148,21 @@ test('workspace state selects by URL query, then tab sessionStorage, then server
   assert.deepEqual(selected, [1])
   assert.equal(streams.at(-1).url, '/api/workspaces/live?workspace=1')
 
-  // 4. Live events invoke listeners only for matching workspace_id and resource.
+  // 4. Live events invoke listeners only for matching workspace_id and resource, AND refresh on reconnect ready.
   let dealHits = 0
   const off = ctl.subscribeLive(['deals'], () => {
     dealHits++
   })
+  streams.at(-1).emit('ready') // initial ready
+  assert.equal(dealHits, 0)
   streams.at(-1).emit('change', { workspace_id: 2, resource: 'deals', action: 'updated', id: 9 })
   assert.equal(dealHits, 0, 'ignores event from another workspace')
   streams.at(-1).emit('change', { workspace_id: 1, resource: 'contacts', action: 'created', id: 4 })
   assert.equal(dealHits, 0, 'ignores unwatched resource')
   streams.at(-1).emit('change', { workspace_id: 1, resource: 'deals', action: 'updated', id: 9 })
   assert.equal(dealHits, 1, 'delivers matching workspace + resource event')
+  streams.at(-1).emit('ready') // reconnect ready with no replay triggers refresh
+  assert.equal(dealHits, 2, 'reconnect ready refreshes subscriber')
   off()
 
   // 5. Membership revocation recovery clears base, reloads list, and falls back to remaining workspace or empty state.
@@ -173,8 +178,8 @@ test('workspace state selects by URL query, then tab sessionStorage, then server
   assert.equal(bases.at(-1), '')
 })
 
-test('workspace role permissions enforce viewer, member, administrator and owner rules', async () => {
-  const { canRole, assignableRoles, canManageMember } = await import('../web/workspace-core.ts')
+test('workspace role permissions, invitation revocation and ownership transfer enforce role rules', async () => {
+  const { canRole, assignableRoles, canManageMember, canRevokeInvitation, canTransferOwnership } = await import('../web/workspace-core.ts')
 
   assert.equal(canRole('viewer', 'read'), true)
   assert.equal(canRole('viewer', 'create'), false)
@@ -202,6 +207,59 @@ test('workspace role permissions enforce viewer, member, administrator and owner
   assert.equal(canManageMember('owner', 10, { user_id: 10, role: 'owner' }, 2), false, 'never self')
   assert.equal(canManageMember('owner', 10, { user_id: 20, role: 'owner' }, 1), false, 'never sole owner')
   assert.equal(canManageMember('owner', 10, { user_id: 20, role: 'owner' }, 2), true, 'allowed when 2 owners exist')
+
+  // Pending invitation revocation obeys role ceiling; non-pending invitations cannot be revoked.
+  assert.equal(canRevokeInvitation('administrator', { role: 'member', state: 'pending' }), true)
+  assert.equal(canRevokeInvitation('administrator', { role: 'administrator', state: 'pending' }), false)
+  assert.equal(canRevokeInvitation('owner', { role: 'administrator', state: 'pending' }), true)
+  assert.equal(canRevokeInvitation('owner', { role: 'member', state: 'accepted' }), false)
+
+  // Ownership transfer is owner-only and never to self.
+  assert.equal(canTransferOwnership('owner', 10, { user_id: 20 }), true)
+  assert.equal(canTransferOwnership('owner', 10, { user_id: 10 }), false)
+  assert.equal(canTransferOwnership('administrator', 10, { user_id: 20 }), false)
+})
+
+test('invitation flow preserves token across sign-in, checks identity, and offers ordinary login if post-join login fails', async () => {
+  const { readInvitationToken, invitationStep, completeInvitationJoin } = await import('../web/workspace-core.ts')
+  const store = new Map()
+  const storage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  }
+
+  // Token read from fragment persists across /login?next=/invitation round-trip without hash.
+  assert.equal(readInvitationToken('#token=tok_123', storage), 'tok_123')
+  assert.equal(readInvitationToken('', storage), 'tok_123')
+
+  const existing = { workspace: 'Juniper Sales', email: 'Elena@example.com', role: 'member', has_account: true }
+  assert.equal(invitationStep(existing, null), 'sign_in')
+  assert.equal(invitationStep(existing, 'other@example.com'), 'switch_account')
+  assert.equal(invitationStep(existing, 'elena@example.com'), 'accept')
+
+  const fresh = { workspace: 'Juniper Sales', email: 'new@example.com', role: 'viewer', has_account: false }
+  assert.equal(invitationStep(fresh, null), 'join')
+
+  // If join succeeds and login fails afterward, token is cleared and ordinary sign-in is offered without re-consuming.
+  let joinCalls = 0
+  const fallback = await completeInvitationJoin(
+    {
+      join: async () => {
+        joinCalls++
+        return { id: 5, name: 'Juniper Sales', role: 'viewer', current: true }
+      },
+      login: async () => {
+        throw new Error('Temporary network error.')
+      },
+      storage,
+    },
+    { token: 'tok_123', email: 'new@example.com', password: 'password123', name: 'New Member', hadSession: false },
+  )
+  assert.equal(joinCalls, 1)
+  assert.equal(storage.getItem('crm:invitation_token'), null, 'consumed token removed immediately after join')
+  assert.equal(fallback.status, 'login_required')
+  assert.equal(fallback.loginUrl, '/login?next=%2F%3Fworkspace%3D5')
 })
 
 test('notifications classify overdue and due-today open activities and link to the workspace', async () => {

@@ -1,6 +1,4 @@
 <script setup vapor lang="ts">
-// The screen of /account, and its one island: the frame, and the account's
-// panel inside it, in a column.
 import AccountPanel from './AccountPanel.vue'
 import AppFrame from './AppFrame.vue'
 </script>
@@ -8,7 +6,14 @@ import AppFrame from './AppFrame.vue'
 <template>
   <AppFrame current="/account" unscoped>
     <Container style="--weft-page-max: 44rem">
-      <Page title="Your account" description="Your name, password, sessions and API keys.">
+      <Page title="Profile" description="Your name, password, sessions and API keys.">
+        <template #header>
+          <Stack :gap="1">
+            <Link to="/" class="crm-back">‹ Overview</Link>
+            <h1 class="weft-page__title">Profile</h1>
+            <p class="crm-eyebrow">Your name, password, sessions and API keys.</p>
+          </Stack>
+        </template>
         <Section>
           <AccountPanel />
         </Section>
