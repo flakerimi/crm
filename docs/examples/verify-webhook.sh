@@ -1,54 +1,41 @@
 #!/usr/bin/env bash
 # Checks a delivery (docs/webhooks.md, Signatures): a timestamp of whole
-# seconds within 5 minutes, the signature over the timestamp and the body as
-# received, compared in constant time, and the body's event id the same as
-# Webhook-Id. Reads WEBHOOK_SECRET, WEBHOOK_ID, WEBHOOK_TIMESTAMP and
-# WEBHOOK_SIGNATURE (the three headers) and the body from standard input,
-# unchanged. Prints "ok <the body's id>" and exits 0, or says what is wrong
-# and exits 1. Needs openssl.
+# seconds within 5 minutes, the signature computed over the timestamp and the
+# body as received and compared with hmac.compare_digest, and the id of the
+# verified body, parsed as JSON, the same as Webhook-Id. Reads
+# WEBHOOK_SECRET, WEBHOOK_ID, WEBHOOK_TIMESTAMP and WEBHOOK_SIGNATURE (the
+# three headers) and the body from standard input, unchanged. Prints
+# "ok <the body's id>" and exits 0, or says what is wrong and exits 1.
+# Needs python3 (its standard library alone).
 set -euo pipefail
 : "${WEBHOOK_SECRET:?set WEBHOOK_SECRET}" "${WEBHOOK_ID:?set WEBHOOK_ID}"
 : "${WEBHOOK_TIMESTAMP?set WEBHOOK_TIMESTAMP}" "${WEBHOOK_SIGNATURE:?set WEBHOOK_SIGNATURE}"
-body=$(mktemp)
-trap 'rm -f "$body"' EXIT
-cat >"$body"
+exec python3 -I -c '
+import hashlib, hmac, json, os, re, sys, time
 
-# The timestamp is 1 to 12 decimal digits, read in base 10, before any sum.
-ts=$WEBHOOK_TIMESTAMP
-if ! [[ $ts =~ ^[0-9]{1,12}$ ]]; then
-  echo "bad timestamp: not whole seconds" >&2
-  exit 1
-fi
-age=$(($(date +%s) - 10#$ts))
-if ((age > 300 || age < -300)); then
-  echo "too old: sent ${age}s ago" >&2
-  exit 1
-fi
+def refuse(why):
+    print(why, file=sys.stderr)
+    sys.exit(1)
 
-want="v1=$( { printf '%s.' "$ts"; cat "$body"; } |
-  openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" -r | cut -d' ' -f1)"
+body = sys.stdin.buffer.read()
+ts = os.environ["WEBHOOK_TIMESTAMP"]
+if not re.fullmatch(r"[0-9]{1,12}", ts, flags=re.ASCII):
+    refuse("bad timestamp: not whole seconds")
+age = int(time.time()) - int(ts, 10)
+if abs(age) > 300:
+    refuse(f"too old: sent {age}s ago")
 
-# equal compares two strings in constant time, as hmac.compare_digest does:
-# every character of the expected one is looked at, whatever differs.
-equal() {
-  local a=$1 b=$2 diff=0 i x y
-  ((${#a} == ${#b})) || return 1
-  for ((i = 0; i < ${#a}; i++)); do
-    printf -v x '%d' "'${a:i:1}"
-    printf -v y '%d' "'${b:i:1}"
-    diff=$((diff | (x ^ y)))
-  done
-  ((diff == 0))
-}
-if ! equal "$want" "$WEBHOOK_SIGNATURE"; then
-  echo "bad signature" >&2
-  exit 1
-fi
+mac = hmac.new(os.environ["WEBHOOK_SECRET"].encode(), ts.encode() + b"." + body, hashlib.sha256)
+want = "v1=" + mac.hexdigest()
+if not hmac.compare_digest(want.encode(), os.environ["WEBHOOK_SIGNATURE"].encode()):
+    refuse("bad signature")
 
-# The id is the verified body's, and the header must say the same.
-id=$(grep -o '"id":"evt_[A-Z2-7]\{26\}"' "$body" | head -n1 | cut -d'"' -f4)
-if [ -z "$id" ] || [ "$id" != "$WEBHOOK_ID" ]; then
-  echo "Webhook-Id is not the body's id" >&2
-  exit 1
-fi
-echo "ok $id"
+try:
+    event = json.loads(body)
+except ValueError:
+    refuse("the body is not JSON")
+eid = event.get("id") if isinstance(event, dict) else None
+if not isinstance(eid, str) or eid != os.environ["WEBHOOK_ID"]:
+    refuse("Webhook-Id is not the body'"'"'s id")
+print("ok " + eid)
+'

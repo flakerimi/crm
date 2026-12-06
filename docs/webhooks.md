@@ -78,7 +78,7 @@ No entry holds a secret, and an address is written without its query or fragment
 ## Examples
 
 - `docs/examples/register-webhook.sh`: signs in, makes a webhook for the deals' changes, signs out, and prints the webhook's id and its secret.
-- `docs/examples/verify-webhook.sh`: checks a delivery, given the secret, the three headers and the body: a timestamp of whole seconds within 5 minutes, the signature compared in constant time, and the body's `id` the same as `Webhook-Id`; it prints that id. It needs `openssl`.
+- `docs/examples/verify-webhook.sh`: checks a delivery, given the secret, the three headers and the body: a timestamp of whole seconds within 5 minutes, the signature computed and compared (`hmac.compare_digest`) in one Python process, and the `id` of the body, parsed as JSON once verified, the same as `Webhook-Id`; it prints that id. It needs `python3`, its standard library alone.
 - `docs/examples/subscribe-deals.sh` is the other way to hear of changes: a stream while connected, with nothing kept.
 
 ## Not in this row

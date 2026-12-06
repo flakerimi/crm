@@ -401,7 +401,7 @@ func TestWebhookAudit(t *testing.T) {
 // register-webhook.sh makes a webhook, and verify-webhook.sh accepts what it
 // is sent and refuses it changed.
 func TestWebhookExamplesRun(t *testing.T) {
-	for _, tool := range []string{"curl", "openssl"} {
+	for _, tool := range []string{"curl", "python3"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip(tool + " is not installed")
 		}
