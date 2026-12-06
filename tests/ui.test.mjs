@@ -48,7 +48,7 @@ test('signed-in components use workspace live stream and workspace role gating r
   }
 })
 
-test('workspace state selects by URL query, then tab sessionStorage, then server current, isolates switches, and refreshes on reconnect ready', async () => {
+test('workspace state selects by URL query, then tab sessionStorage, then server current, isolates switches, and refreshes on every ready', async () => {
   const wsMod = await import('../web/workspace-core.ts')
   const bases = []
   const selected = []
@@ -153,16 +153,16 @@ test('workspace state selects by URL query, then tab sessionStorage, then server
   const off = ctl.subscribeLive(['deals'], () => {
     dealHits++
   })
-  streams.at(-1).emit('ready') // initial ready
-  assert.equal(dealHits, 0)
+  streams.at(-1).emit('ready') // initial ready: a view loaded before the stream connected reads again
+  assert.equal(dealHits, 1, 'the first ready refreshes subscribers too')
   streams.at(-1).emit('change', { workspace_id: 2, resource: 'deals', action: 'updated', id: 9 })
-  assert.equal(dealHits, 0, 'ignores event from another workspace')
+  assert.equal(dealHits, 1, 'ignores event from another workspace')
   streams.at(-1).emit('change', { workspace_id: 1, resource: 'contacts', action: 'created', id: 4 })
-  assert.equal(dealHits, 0, 'ignores unwatched resource')
+  assert.equal(dealHits, 1, 'ignores unwatched resource')
   streams.at(-1).emit('change', { workspace_id: 1, resource: 'deals', action: 'updated', id: 9 })
-  assert.equal(dealHits, 1, 'delivers matching workspace + resource event')
+  assert.equal(dealHits, 2, 'delivers matching workspace + resource event')
   streams.at(-1).emit('ready') // reconnect ready with no replay triggers refresh
-  assert.equal(dealHits, 2, 'reconnect ready refreshes subscriber')
+  assert.equal(dealHits, 3, 'reconnect ready refreshes subscriber')
   off()
 
   // 5. Membership revocation recovery clears base, reloads list, and falls back to remaining workspace or empty state.
@@ -276,4 +276,50 @@ test('notifications classify overdue and due-today open activities and link to t
   assert.equal(out.agenda.some((a) => a.id === 1 && a.href === '/activities/1?workspace=7'), true)
   assert.equal(out.notifications.some((n) => n.id === 'act-2' && n.overdue === true && n.href === '/activities/2?workspace=7'), true)
   assert.equal(out.notifications.some((n) => n.id === 'act-3'), false, 'completed activities excluded')
+})
+
+test('integrations logic: choices, address check, who manages, replay and state tones', async () => {
+  const m = await import('../web/integrations-core.ts')
+  const creds = m.credentialActionItems().map((i) => i.value)
+  assert.equal(creds.length, 16)
+  assert.ok(creds.includes('contacts:read') && creds.includes('activities:delete'))
+  assert.deepEqual(m.webhookResourceItems().map((i) => i.value), ['companies', 'contacts', 'deals', 'activities'])
+  assert.deepEqual(m.webhookActionItems().map((i) => i.value), ['created', 'updated', 'deleted'])
+
+  assert.equal(m.webhookURLProblem('https://hooks.example.com/crm?token=x'), '')
+  for (const bad of ['http://hooks.example.com', 'https://', 'https://me:pw@example.com', 'hooks.example.com', '', 'ftp://x.example'])
+    assert.notEqual(m.webhookURLProblem(bad), '', `accepted ${bad}`)
+
+  assert.equal(m.canManageIntegrations('owner'), true)
+  assert.equal(m.canManageIntegrations('administrator'), true)
+  assert.equal(m.canManageIntegrations('member'), false)
+  assert.equal(m.canManageIntegrations('viewer'), false)
+  assert.equal(m.canManageIntegrations(null), false)
+
+  for (const state of ['delivered', 'failed', 'cancelled']) assert.equal(m.canReplay({ state }), true, state)
+  assert.equal(m.canReplay({ state: 'pending' }), false)
+
+  assert.equal(m.deliveryTone('delivered'), 'success')
+  assert.equal(m.deliveryTone('pending'), 'warning')
+  assert.equal(m.deliveryTone('failed'), 'danger')
+  assert.equal(m.deliveryTone('cancelled'), 'neutral')
+  assert.equal(m.stateTone('active'), 'success')
+  assert.equal(m.stateTone('expired'), 'warning')
+  assert.equal(m.stateTone('revoked'), 'neutral')
+
+  assert.deepEqual(m.deliveryFilter('all'), undefined)
+  assert.deepEqual(m.deliveryFilter('failed'), { state: 'failed' })
+})
+
+test('integrations and settings screens use the landed API routes, not placeholders', () => {
+  const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8')
+  const integrations = read('web/components/IntegrationsScreen.vue')
+  for (const call of ['credentials', 'createCredential', 'revokeCredential', 'webhooks', 'createWebhook', 'updateWebhook', 'rotateWebhookSecret', 'removeWebhook', 'webhookDeliveries', 'replayDelivery', 'audit'])
+    assert.match(integrations, new RegExp(`api\\.workspaces\\.${call}\\(`), `IntegrationsScreen does not call api.workspaces.${call}`)
+  assert.doesNotMatch(integrations, /not active on this server yet|will appear here once configured/, 'placeholder text left')
+  assert.match(integrations, /canManageIntegrations\(/, 'controls are gated by the workspace role')
+  assert.match(integrations, /not shown again/i, 'a secret is said to be shown once')
+  const settings = read('web/components/SettingsScreen.vue')
+  assert.match(settings, /api\.workspaces\.tokens\(/, 'Settings lists the signed-in devices')
+  assert.match(settings, /api\.workspaces\.revokeToken\(/, 'Settings signs a device out')
 })
