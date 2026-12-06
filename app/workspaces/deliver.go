@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base32"
 	"encoding/hex"
 	"encoding/json"
@@ -103,7 +104,7 @@ func queue(ctx context.Context, db *data.DB, ws int64, resource, singular, actio
 			return err
 		}
 		for _, h := range to {
-			if _, err := db.Exec(ctx, `INSERT INTO webhook_deliveries (created_at, updated_at, workspace_id, webhook_id, event_row, url, state, attempts, last_status, last_error, next_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, 0, '', ?)`,
+			if _, err := db.Exec(ctx, `INSERT INTO webhook_deliveries (created_at, updated_at, workspace_id, webhook_id, event_row, url, state, attempts, last_status, last_error, next_at, claim) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, 0, '', ?, '')`,
 				now, now, ws, h.id, event, h.url, now); err != nil {
 				return err
 			}
@@ -149,11 +150,20 @@ func (w *worker) Stop() {
 	w.done.Wait()
 }
 
-// sendDue takes the deliveries due, keeps them from the next look for a
-// lease, and sends each. A delivery whose attempt the server did not finish
-// is due again when its lease ends: at least once, never none.
+// claimed is a delivery taken for one attempt, and the claim that attempt
+// alone may settle.
+type claimed struct {
+	id    int64
+	claim string
+}
+
+// sendDue takes the deliveries due, each under a claim of its own, keeps
+// them from the next look for a lease, and sends each. A delivery whose
+// attempt the server did not finish is due again when its lease ends: at
+// least once, never none. A cancel or a replay clears the claim, so an
+// attempt answered after either records nothing.
 func (w *worker) sendDue(ctx context.Context) error {
-	var due []int64
+	var due []claimed
 	err := w.db.Tx(ctx, func(ctx context.Context) error {
 		now := w.db.Now().UTC()
 		rows, err := w.db.Query(ctx, `SELECT id FROM webhook_deliveries WHERE state = 'pending' AND next_at <= ? ORDER BY next_at, id LIMIT ?`, now.Format(storedTime), batch)
@@ -161,19 +171,25 @@ func (w *worker) sendDue(ctx context.Context) error {
 			return err
 		}
 		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
+			var d claimed
+			if err := rows.Scan(&d.id); err != nil {
 				rows.Close()
 				return err
 			}
-			due = append(due, id)
+			raw := make([]byte, 12)
+			if _, err := rand.Read(raw); err != nil {
+				rows.Close()
+				return err
+			}
+			d.claim = hex.EncodeToString(raw)
+			due = append(due, d)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		for _, id := range due {
-			if _, err := w.db.Exec(ctx, `UPDATE webhook_deliveries SET next_at = ? WHERE id = ?`, now.Add(lease).Format(storedTime), id); err != nil {
+		for _, d := range due {
+			if _, err := w.db.Exec(ctx, `UPDATE webhook_deliveries SET next_at = ?, claim = ? WHERE id = ?`, now.Add(lease).Format(storedTime), d.claim, d.id); err != nil {
 				return err
 			}
 		}
@@ -183,12 +199,12 @@ func (w *worker) sendDue(ctx context.Context) error {
 		return err
 	}
 	var sending sync.WaitGroup
-	for _, id := range due {
+	for _, d := range due {
 		sending.Add(1)
 		go func() {
 			defer sending.Done()
-			if err := w.send(ctx, id); err != nil && ctx.Err() == nil {
-				slog.Error("webhooks: a delivery could not be recorded", "delivery", id, "err", err)
+			if err := w.send(ctx, d); err != nil && ctx.Err() == nil {
+				slog.Error("webhooks: a delivery could not be recorded", "delivery", d.id, "err", err)
 			}
 		}()
 	}
@@ -204,16 +220,19 @@ type outcome struct {
 	retryAfter time.Duration
 }
 
-// send makes one attempt of delivery id and records how it went.
-func (w *worker) send(ctx context.Context, id int64) error {
+// send makes one attempt of delivery d and records how it went.
+func (w *worker) send(ctx context.Context, d claimed) error {
 	var (
 		url, secret, eventID, typ, resource, action, occurred string
 		ws, recID                                             int64
 		attempts                                              int
 	)
 	err := w.db.QueryRow(ctx, `SELECT d.url, d.attempts, h.secret, e.event_id, e.type, e.workspace_id, e.resource, e.action, e.record_id, e.occurred_at
-		FROM webhook_deliveries d JOIN webhooks h ON h.id = d.webhook_id JOIN webhook_events e ON e.id = d.event_row WHERE d.id = ? AND d.state = 'pending'`, id).
+		FROM webhook_deliveries d JOIN webhooks h ON h.id = d.webhook_id JOIN webhook_events e ON e.id = d.event_row WHERE d.id = ? AND d.state = 'pending' AND d.claim = ?`, d.id, d.claim).
 		Scan(&url, &attempts, &secret, &eventID, &typ, &ws, &resource, &action, &recID, &occurred)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // cancelled or replayed since it was taken
+	}
 	if err != nil {
 		return err
 	}
@@ -228,7 +247,7 @@ func (w *worker) send(ctx context.Context, id int64) error {
 	if ctx.Err() != nil {
 		return nil // the server is stopping: the lease brings it back
 	}
-	return w.settle(ctx, id, ws, attempts+1, o)
+	return w.settle(ctx, d, ws, attempts+1, o)
 }
 
 // attempt posts body, signed, to url.
@@ -280,13 +299,15 @@ func (w *worker) attempt(ctx context.Context, url, secret, eventID string, body 
 	return o
 }
 
-// settle records attempt n of delivery id; a delivery replayed or cancelled
-// meanwhile is left as it is now.
-func (w *worker) settle(ctx context.Context, id, ws int64, n int, o outcome) error {
+// settle records attempt n of delivery d under its claim; a delivery
+// cancelled or replayed meanwhile has another claim, or none, and is left as
+// it is now.
+func (w *worker) settle(ctx context.Context, d claimed, ws int64, n int, o outcome) error {
+	id, claim := d.id, d.claim
 	now := w.db.Now().UTC()
 	if o.ok {
-		_, err := w.db.Exec(ctx, `UPDATE webhook_deliveries SET state = 'delivered', attempts = ?, last_status = ?, last_error = '', delivered_at = ? WHERE id = ? AND state = 'pending'`,
-			n, o.status, now.Format(storedTime), id)
+		_, err := w.db.Exec(ctx, `UPDATE webhook_deliveries SET state = 'delivered', attempts = ?, last_status = ?, last_error = '', delivered_at = ?, claim = '' WHERE id = ? AND state = 'pending' AND claim = ?`,
+			n, o.status, now.Format(storedTime), id, claim)
 		return err
 	}
 	if o.retry && n < maxAttempts {
@@ -294,12 +315,12 @@ func (w *worker) settle(ctx context.Context, id, ws int64, n int, o outcome) err
 		if o.retryAfter > wait {
 			wait = min(o.retryAfter, maxRetryAfter)
 		}
-		_, err := w.db.Exec(ctx, `UPDATE webhook_deliveries SET attempts = ?, last_status = ?, last_error = ?, next_at = ? WHERE id = ? AND state = 'pending'`,
-			n, o.status, o.err, now.Add(wait).Format(storedTime), id)
+		_, err := w.db.Exec(ctx, `UPDATE webhook_deliveries SET attempts = ?, last_status = ?, last_error = ?, next_at = ?, claim = '' WHERE id = ? AND state = 'pending' AND claim = ?`,
+			n, o.status, o.err, now.Add(wait).Format(storedTime), id, claim)
 		return err
 	}
 	return w.db.Tx(ctx, func(ctx context.Context) error {
-		res, err := w.db.Exec(ctx, `UPDATE webhook_deliveries SET state = 'failed', attempts = ?, last_status = ?, last_error = ? WHERE id = ? AND state = 'pending'`, n, o.status, o.err, id)
+		res, err := w.db.Exec(ctx, `UPDATE webhook_deliveries SET state = 'failed', attempts = ?, last_status = ?, last_error = ?, claim = '' WHERE id = ? AND state = 'pending' AND claim = ?`, n, o.status, o.err, id, claim)
 		if err != nil {
 			return err
 		}

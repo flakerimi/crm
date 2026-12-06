@@ -54,6 +54,7 @@ type deliveryRow struct {
 	LastError   string     `json:"last_error"`
 	NextAt      time.Time  `json:"next_at"`
 	DeliveredAt *time.Time `json:"delivered_at"`
+	Claim       string     `json:"claim"` // the attempt being made, which alone may record how it went
 }
 
 // auditRow is one entry of a workspace's audit.
@@ -359,7 +360,7 @@ func (m *module) updateWebhook(ctx context.Context, in webhookPatch) (Webhook, e
 			return err
 		}
 		if moved {
-			if _, err := m.db.Exec(ctx, `UPDATE webhook_deliveries SET state = 'cancelled' WHERE webhook_id = ? AND state = 'pending'`, r.ID); err != nil {
+			if _, err := m.db.Exec(ctx, `UPDATE webhook_deliveries SET state = 'cancelled', claim = '' WHERE webhook_id = ? AND state = 'pending'`, r.ID); err != nil {
 				return err
 			}
 		}
@@ -423,7 +424,7 @@ func (m *module) removeWebhook(ctx context.Context, in webhookID) (warp.None, er
 		if _, err := m.db.Exec(ctx, `UPDATE webhooks SET removed_at = ?, active = ? WHERE id = ?`, now, false, r.ID); err != nil {
 			return err
 		}
-		if _, err := m.db.Exec(ctx, `UPDATE webhook_deliveries SET state = 'cancelled' WHERE webhook_id = ? AND state = 'pending'`, r.ID); err != nil {
+		if _, err := m.db.Exec(ctx, `UPDATE webhook_deliveries SET state = 'cancelled', claim = '' WHERE webhook_id = ? AND state = 'pending'`, r.ID); err != nil {
 			return err
 		}
 		return record(ctx, m.db, in.ID, a.User.Email, "webhook.removed", hookTarget(r))
@@ -500,7 +501,7 @@ func (m *module) replayDelivery(ctx context.Context, in deliveryID) (Delivery, e
 			return warp.Conflict("This delivery is waiting to be sent already.")
 		}
 		now := m.db.Now()
-		if _, err := m.db.Exec(ctx, `UPDATE webhook_deliveries SET state = 'pending', attempts = 0, next_at = ?, delivered_at = NULL WHERE id = ?`, now.UTC().Format(storedTime), r.ID); err != nil {
+		if _, err := m.db.Exec(ctx, `UPDATE webhook_deliveries SET state = 'pending', attempts = 0, next_at = ?, delivered_at = NULL, claim = '' WHERE id = ?`, now.UTC().Format(storedTime), r.ID); err != nil {
 			return err
 		}
 		if err := record(ctx, m.db, in.ID, a.User.Email, "delivery.replayed", fmt.Sprintf("delivery %d of %s", r.ID, hookTarget(h))); err != nil {
